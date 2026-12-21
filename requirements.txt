@@ -1,0 +1,6 @@
+mediapipe==0.10.21
+numpy==1.26.4
+opencv-contrib-python==4.11.0.86
+pillow==13.0.0
+pyinstaller==6.22.3
+pystray==0.19.5
