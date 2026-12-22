@@ -29,15 +29,13 @@ Camera frames are processed locally using MediaPipe and OpenCV. AirDesk does not
 
 Camera selection, shortcut, motion sliders and the facing-camera preference are saved in `%LOCALAPPDATA%\Air Desk\settings.json`.
 
-## Hands-free voice and settings
+## Local voice
 
-Switch between **Assistant** and **Camera settings** in the main window. Save settings protects the model key and Fish Audio key with Windows DPAPI for your Windows user. Clear a field and save to remove its saved key. Changing the model URL clears its key.
+**Assistant** and **Camera settings** switch views in the main window. Windows DPAPI protects the saved planner key. Clear the key and save to remove it.
 
-Choose a vision model, enter your Fish Audio API key with realtime write access, set a phrase such as "Hey AirDesk", enable the wake phrase and save. Wait for **Mic on**, say the phrase alone, then wait for the purple **Listening** bubble before giving one task. Windows desktop speech recognition listens locally on the default microphone while idle, including in the tray. Detection pauses during settings, plan review and tasks. A wake phrase is not speaker identification. Others nearby can trigger tasks. Disable the option and save to stop listening.
+For a new installation run `.\.venv\Scripts\python.exe install_voice.py` with 64-bit Python 3.12. Keep that Python installation and the voice pack in `%LOCALAPPDATA%\Air Desk\voice-v1`. The EXE uses the pack on this PC. Choose **Assistant**, select English, Italian or Auto, set your wake phrase, enable wake detection and save. **Spoken replies** controls Piper playback.
 
-For local transcription, select **Windows speech** in Assistant, save settings, and wait for the tone after your wake phrase. This skips Fish Audio entirely. The transcript still goes to your configured planner. For Fish Audio HTTP 402, check API credit and the key spending limit.
-
-With Windows speech off, after activation a Fish Audio Duplex call streams microphone audio until a final utterance or timeout. This can incur Fish Audio charges. Only the committed transcript goes into the normal live task flow, which can share screenshots with your planning provider. Double Escape stops the current task. The Dictate button remains a local alternative for drafting a request.
+Windows desktop speech recognition listens locally while idle, including in the tray. Say the phrase alone and wait for the purple Listening bubble. Speak one command and pause. Whisper Small transcribes it locally. AirDesk immediately sends the transcript and desktop context to your configured planner and runs the task. Anyone nearby can trigger tasks. Double Escape cancels. No Fish Audio account is used. Local speech is independent of planner API charges. The Windows recognizer language applies to the wake phrase. Whisper language applies to the task. Dictate remains a separate Windows draft tool.
 
 ## Live control
 

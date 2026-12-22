@@ -1,7 +1,7 @@
 # -*- mode: python ; coding: utf-8 -*-
 from PyInstaller.utils.hooks import collect_data_files
 
-datas = [('air.ico', '.'), ('Freefall-LICENSE.txt', '.')]
+datas = [('speech_worker.py', '.'), ('air.ico', '.'), ('Freefall-LICENSE.txt', '.')]
 datas += collect_data_files('mediapipe')
 
 

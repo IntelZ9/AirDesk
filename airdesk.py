@@ -386,7 +386,9 @@ if testing:
     root.withdraw()
     def verify():
         try:
-            import agent_bridge, sounddevice, msgpack, websocket, voice_call
+            import agent_bridge, voice_call, offline_voice
+            if offline_voice.PYTHON.exists():
+                assert assistant.engine.call(threading.Event(),lambda *_:None,op='check')==True
             assert voice_call.protect(voice_call.protect("sample","test"),"test",True)=="sample"
             assert agent_bridge.freefall('test',threading.Event())=='ready'
             assistant.show()
