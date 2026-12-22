@@ -33,7 +33,7 @@ class GoTests(unittest.TestCase):
         panel = app.assistant
         panel.show()
         panel.view("plan")
-        panel.window.withdraw()
+        panel.root.withdraw()
         panel.model.set('fixture')
         panel.share.set(False)
         panel.prompt.insert('end', 'Open a test URL')

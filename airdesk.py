@@ -138,12 +138,14 @@ tk.Label(top,image=logo,bg=BG).pack(side='left',padx=(0,10))
 text(top,'Air Desk',18,INK,True).pack(side='left')
 button(top,'Hide to tray',root.withdraw).pack(side='right')
 assistant=Assistant(root,folder,reset_gestures=engine.reset)
-button(top,'Assistant',assistant.show).pack(side='right',padx=8)
+button(top,'Camera settings',assistant.camera).pack(side='right',padx=6)
+button(top,'Assistant',assistant.show).pack(side='right',padx=(0,6))
 task=button(top,'New task',assistant.new_task,True)
 task.config(bg='#bd9aff',activebackground='#d4bfff')
 task.pack(side='right')
 title=text(top,'●  Camera off',10,MUTED,True)
-title.pack(side='right',padx=20)
+title.pack(side='right',padx=10)
+tk.Label(top,textvariable=assistant.mic,bg=BG,fg='#c7afff',font=('Segoe UI',9,'bold')).pack(side='right',padx=6)
 body=panel(root,BG)
 body.pack(fill='both',padx=24)
 left=panel(body)
@@ -295,6 +297,7 @@ for v in [gain,distance,speed]: v.trace_add('write',changed)
 index.bind('<<ComboboxSelected>>',changed)
 guide=panel(root,CARD,padx=16,pady=12)
 guide.pack(fill='x',padx=24,pady=(14,20))
+assistant.camera_widgets = [(body,dict(fill='both',padx=24)),(guide,dict(fill='x',padx=24,pady=(14,20)))]
 for i,(name,desc) in enumerate([('Point','Move your hand'),('Click','Pinch and release'),('Drag','Hold a pinch'),('Scroll','Raise two fingers'),('Move window','Swipe an open palm'),('Resize','Pinch both hands')]):
     col=panel(guide)
     col.grid(row=0,column=i,sticky='w',padx=5)
@@ -383,10 +386,11 @@ if testing:
     root.withdraw()
     def verify():
         try:
-            import agent_bridge
+            import agent_bridge, sounddevice, msgpack, websocket, voice_call
+            assert voice_call.protect(voice_call.protect("sample","test"),"test",True)=="sample"
             assert agent_bridge.freefall('test',threading.Event())=='ready'
             assistant.show()
-            assistant.window.withdraw()
+            assistant.camera()
             assistant.close()
             import cv2,mediapipe as mp,numpy as np
             with mp.solutions.hands.Hands(model_complexity=0,max_num_hands=2) as model:
@@ -410,6 +414,8 @@ if testing:
         quitapp()
     root.after(300,verify)
 else:
+    assistant.show()
+    assistant.camera()
     tick()
     power()
 try:

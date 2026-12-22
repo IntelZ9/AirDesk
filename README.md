@@ -29,6 +29,14 @@ Camera frames are processed locally using MediaPipe and OpenCV. AirDesk does not
 
 Camera selection, shortcut, motion sliders and the facing-camera preference are saved in `%LOCALAPPDATA%\Air Desk\settings.json`.
 
+## Hands-free voice and settings
+
+Switch between **Assistant** and **Camera settings** in the main window. Save settings protects the model key and Fish Audio key with Windows DPAPI for your Windows user. Clear a field and save to remove its saved key. Changing the model URL clears its key.
+
+Choose a vision model, enter your Fish Audio API key with realtime write access, set a phrase such as "Hey AirDesk", enable the wake phrase and save. Wait for **Mic on**, say the phrase alone, then wait for the purple **Listening** bubble before giving one task. Windows desktop speech recognition listens locally on the default microphone while idle, including in the tray. Detection pauses during settings, plan review and tasks. A wake phrase is not speaker identification. Others nearby can trigger tasks. Disable the option and save to stop listening.
+
+After activation a Fish Audio Duplex call streams microphone audio until a final utterance or timeout. This can incur Fish Audio charges. Only the committed transcript goes into the normal live task flow, which can share screenshots with your planning provider. Double Escape stops the current task. The Dictate button remains a local alternative for drafting a request.
+
 ## Live control
 
 Open **Assistant** to set your vision model and endpoint. Save settings, or open **New task** directly from the main window. Describe your goal and press **Run task** or Ctrl+Enter. This starts input immediately. Double-tap **Esc** to stop. The panel hides during the task and returns when it ends.
@@ -63,7 +71,7 @@ On NanoGPT, **Load models** reads the decision-only catalog separately. Choose a
 
 ### Privacy and limits
 
-The URL and model persist in `%LOCALAPPDATA%\Air Desk\assistant.json`. The key stays in memory until you change the URL or close the panel. Keep secrets out of the URL. Use HTTPS for remote providers. Plain HTTP is unencrypted and bearer keys are restricted to HTTPS or loopback.
+The URL and model persist in `%LOCALAPPDATA%\Air Desk\assistant.json`. The keys are stored in the same file with Windows user encryption. Keep secrets out of the URL. Use HTTPS for remote providers. Plain HTTP is unencrypted and bearer keys are restricted to HTTPS or loopback.
 
 Screenshots are off by default. They can include sensitive content from any monitor, including other applications and AirDesk itself. Password controls are excluded from the accessibility table. Treat model responses as untrusted.
 
@@ -81,7 +89,7 @@ cargo build --release
 cargo build --release --locked --manifest-path agent/Cargo.toml
 py -3.12 -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
-.\.venv\Scripts\python.exe -m unittest test_assistant test_go test_live_control
+.\.venv\Scripts\python.exe -m unittest test_assistant test_go test_live_control test_voice
 .\.venv\Scripts\python.exe -m PyInstaller --noconfirm AirDesk.spec
 ```
 

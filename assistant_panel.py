@@ -1,6 +1,7 @@
 """On-demand assistant with one approval per desktop plan."""
 import json
 import queue
+import voice_call as voice
 from pointer_feedback import Feedback
 import threading
 import time
@@ -21,6 +22,11 @@ class Assistant:
     def __init__(self, root, folder, reset_gestures=None):
         self.root = root
         self.feedback = Feedback(root)
+        self.listener = voice.Listener()
+        self.mic = tk.StringVar(root,value='Voice off')
+        self.armed = False
+        self.camera_widgets = ()
+        self.camera_visible = True
         self.hidden_root = False
         self.reset_gestures = reset_gestures
         self.window = None
@@ -32,6 +38,22 @@ class Assistant:
         self.acting = False
         self.last_escape = -10
         self.live_active = False
+
+    def camera(self):
+        if self.live_active:
+            return
+        if self.window:
+            self.window.pack_forget()
+        for widget,opts in self.camera_widgets:
+            widget.pack(**opts)
+        self.camera_visible = True
+        self.root.title('Air Desk  /  Camera settings')
+
+    def display(self):
+        for widget,_ in self.camera_widgets:
+            widget.pack_forget()
+        self.window.pack(fill='both',expand=True,padx=12,pady=(0,12))
+        self.camera_visible = False
 
     def new_task(self):
         self.show()
@@ -48,8 +70,9 @@ class Assistant:
             widget.grid_remove()
         for widget in self.views[mode]:
             widget.grid()
-        self.window.title('AirDesk  /  '+mode.title())
-        self.window.geometry(f"660x{min({'task':470,'settings':460,'plan':585}[mode],self.window.winfo_screenheight()-70)}")
+        self.root.title('AirDesk  /  '+mode.title())
+        self.display()
+        self.window.rowconfigure(5,minsize=0 if mode=='settings' else 135)
         if mode=='plan':
             self.approve.pack(side='right')
         else:
@@ -63,24 +86,54 @@ class Assistant:
         if mode!='settings':
             self.prompt.focus_set()
 
+    def persist(self):
+        base = self.url.get().strip()
+        api.endpoint(base)
+        phrase = ' '.join(self.phrase.get().split())
+        fish = self.fish.get().strip()
+        model = self.model.get().strip()
+        if self.enabled.get() and (not fish or not model or not 2<=len(phrase)<=60):
+            raise ValueError('Enter a model, Fish Audio key and a wake phrase of 2 to 60 characters.')
+        voice.save(self.config,base,model,self.decision.get().strip(),self.share.get(),
+                   self.key.get().strip(),fish,phrase,self.enabled.get())
+        self.armed = self.enabled.get()
+        self.saved_phrase = phrase
+        self.listener.stop()
+        self.mic.set('Starting mic' if self.armed else 'Voice off')
+
     def save_settings(self):
         try:
-            api.endpoint(self.url.get().strip())
-            self.config.parent.mkdir(parents=True,exist_ok=True)
-            self.config.write_text(json.dumps(dict(base=self.url.get().strip(),model=self.model.get().strip(),
-                decision_model=self.decision.get().strip(),share=self.share.get())), 'utf8')
+            self.persist()
         except (ValueError,OSError) as exc:
             self.info.set(str(exc)[:120])
             return
-        self.info.set('Settings saved. API key stays in memory for this session.')
+        self.info.set('Settings saved. Keys protected by Windows.')
         self.view('task')
+
+    def voice_tick(self):
+        if not self.armed:
+            return
+        if self.token or self.pending or (not self.camera_visible and self.page!='task'):
+            self.listener.stop()
+            self.mic.set('Voice busy' if self.token else 'Voice paused')
+            return
+        event = self.listener.poll(self.saved_phrase)
+        if event=='error':
+            self.armed = False
+            self.mic.set('Mic unavailable')
+            self.info.set('Check microphone access and your Windows desktop speech language.')
+        elif event=='starting':
+            self.mic.set('Starting mic')
+        elif event=='ready':
+            self.mic.set('Mic on')
+        elif event=='wake':
+            self.mic.set('Voice call')
+            self.send(spoken=True)
 
     def show(self):
         if self.window:
             if self.live_active:
                 return
-            self.window.deiconify()
-            self.window.lift()
             self.view("settings")
             return
         try:
@@ -89,16 +142,25 @@ class Assistant:
                 settings = {}
         except (ValueError, OSError):
             settings = {}
-        w = self.window = tk.Toplevel(self.root, bg=BG)
-        w.title('Air Desk  |  Assistant')
-        w.protocol('WM_DELETE_WINDOW', self.dismiss)
-        w.columnconfigure(0, weight=1)
-        w.rowconfigure(5, weight=1)
-        w.geometry(f'660x{min(730, w.winfo_screenheight()-90)}')
+        w = self.window = tk.Frame(self.root,bg=BG)
+        w.columnconfigure(0,weight=1)
+        w.rowconfigure(5,weight=1)
         self.url = tk.StringVar(value=settings.get('base', 'http://127.0.0.1:11434/v1'))
         self.model = tk.StringVar(value=settings.get('model', ''))
         self.decision = tk.StringVar(value=settings.get('decision_model', ''))
         self.key = tk.StringVar()
+        self.fish = tk.StringVar()
+        self.saved_phrase = settings.get('phrase','Hey AirDesk')
+        self.phrase = tk.StringVar(value=self.saved_phrase)
+        self.enabled = tk.BooleanVar(value=settings.get('voice',False))
+        key_error = False
+        try:
+            self.key.set(voice.protect(settings.get('key_dpapi'),'planner/'+self.url.get(),True))
+            self.fish.set(voice.protect(settings.get('fish_dpapi'),'fish',True))
+        except (ValueError,TypeError):
+            key_error = True
+            self.enabled.set(False)
+        self.armed = bool(self.enabled.get() and self.fish.get() and self.saved_phrase and self.model.get())
         self.model_fields = []
         self.url.trace_add('write', self.endpoint_changed)
         self.share = tk.BooleanVar(value=settings.get("share",True))
@@ -122,7 +184,7 @@ class Assistant:
                              padx=12, pady=7, font=('Segoe UI', 10, 'bold'), cursor='hand2')
 
         header = row(0)
-        label(header,'AirDesk',16,'#c7afff').pack(side='left',padx=(0,22))
+        label(header,'Assistant',14,'#c7afff').pack(side='left',padx=(0,22))
         self.tabs = {}
         for mode,caption in [('task','New task'),('plan','Plan'),('settings','Settings')]:
             tab = button(header,caption,lambda m=mode:self.view(m))
@@ -144,12 +206,20 @@ class Assistant:
                 field = tk.Entry(form, textvariable=var, bg=FIELD, fg=INK, insertbackground=INK,
                                  relief='flat', show='*' if var is self.key else '', font=('Segoe UI', 10))
             field.grid(row=i, column=1, sticky='ew', padx=10, pady=4, ipady=2)
-        label(form, 'Leave the decision model blank for single-model use. Both share the URL and key.', 9).grid(
-            row=4, columnspan=2, sticky='w', padx=10, pady=(0, 6))
-        tk.Checkbutton(form,text='Share window titles for better targeting',variable=self.share,
-                       command=self.scope_changed,bg=CARD,fg=INK,selectcolor=FIELD).grid(row=5,columnspan=2,sticky='w',padx=10)
-        button(form,'Load models',self.load_models).grid(row=6,column=0,pady=8)
-        button(form,'Save settings',self.save_settings,True).grid(row=6,column=1,sticky='e',padx=12)
+        for i,(name,var) in enumerate([('Fish Audio API key',self.fish),('Wake phrase',self.phrase)],4):
+            label(form,name).grid(row=i,column=0,sticky='w',padx=10,pady=4)
+            tk.Entry(form,textvariable=var,bg=FIELD,fg=INK,insertbackground=INK,relief='flat',
+                     show='*' if var is self.fish else '',font=('Segoe UI',10)).grid(
+                     row=i,column=1,sticky='ew',padx=10,pady=4,ipady=2)
+        opts = tk.Frame(form,bg=CARD)
+        opts.grid(row=6,columnspan=2,sticky='w',padx=8)
+        for caption,var in [('Enable wake phrase',self.enabled),('Share window titles',self.share)]:
+            tk.Checkbutton(opts,text=caption,variable=var,command=self.scope_changed,bg=CARD,fg=INK,
+                           activebackground=CARD,activeforeground=INK,selectcolor=FIELD).pack(side='left')
+        label(form,'Wake detection is local. After the phrase, Fish Audio hears one task. AirDesk runs it immediately.',9).grid(
+            row=7,columnspan=2,sticky='w',padx=10)
+        button(form,'Load models',self.load_models).grid(row=8,column=0,pady=8)
+        button(form,'Save settings',self.save_settings,True).grid(row=8,column=1,sticky='e',padx=12)
         scope = row(2)
         button(scope, 'Clear pointer', self.clear).pack(side='right')
         for caption, var in [('Share visible window titles',self.share),
@@ -189,6 +259,15 @@ class Assistant:
         self.views = dict(settings=[form],task=[self.prompt,controls,out],plan=[scope,self.prompt,controls,out])
         self.write('What would you like to do?\n\nDescribe the result you want. AirDesk will work on your desktop and check each step. Run task shares one screen or detail at a time. The model can view any monitor.')
         self.view('settings')
+        def edited(*args):
+            if self.armed:
+                self.armed = False
+                self.listener.stop()
+                self.mic.set('Save voice settings')
+        for var in (self.fish,self.url,self.key,self.model,self.decision,self.enabled,self.phrase):
+            var.trace_add('write',edited)
+        if key_error:
+            self.info.set('Windows could not unlock the saved keys. Enter and save them again.')
         self.held.clear()
         self.last_escape = -10
 
@@ -232,13 +311,16 @@ class Assistant:
 
     def dismiss(self):
         self.stop()
-        self.window.withdraw()
+        self.camera()
 
     def close(self):
+        self.listener.stop()
+        self.armed = False
         if self.window:
             self.clear()
             self.feedback.close()
             self.key.set('')
+            self.fish.set('')
             self.window.destroy()
             self.window = None
 
@@ -248,8 +330,6 @@ class Assistant:
             if self.hidden_root:
                 self.root.deiconify()
                 self.hidden_root = False
-            self.window.deiconify()
-            self.window.lift()
 
     def cancel_task(self):
         if self.live_active:
@@ -299,6 +379,7 @@ class Assistant:
     def tick(self):
         if not self.window:
             return
+        self.voice_tick()
         keys = {k for k in (27, 119) if pressed(k)}
         new = keys - self.held
         self.held = keys
@@ -307,7 +388,7 @@ class Assistant:
             if now - self.last_escape < .65:
                 self.stop()
             self.last_escape = now
-        if self.page=='plan' and not self.token and 119 in new and pressed(17) and pressed(16):
+        if not self.camera_visible and self.page=='plan' and not self.token and 119 in new and pressed(17) and pressed(16):
             self.pick()
         while not self.queue.empty():
             token, done, result, error = self.queue.get()
@@ -341,7 +422,7 @@ class Assistant:
             self.target_label.set('Sharing controls  ·  ' + target['app'] + '  ·  ' + target['title'][:20])
             self.share.set(True)
             self.info.set('Selected  ·  Nothing shared yet')
-            self.window.deiconify()
+            self.display()
             self.prompt.focus_force()
         self.start('Selecting app…', lambda c: bridge.freefall('pick', c, hwnd=hwnd), selected)
 
@@ -353,8 +434,8 @@ class Assistant:
             self.info.set('Review the transcript before sending')
         self.start('Listening once…', bridge.dictate, heard)
 
-    def send(self):
-        if self.token or self.page=='settings':
+    def send(self,spoken=False):
+        if self.token or (not spoken and self.page=='settings'):
             return
         if self.pending:
             self.stop()
@@ -363,35 +444,44 @@ class Assistant:
         decision = self.decision.get().strip()
         target, image, share = self.target, self.image.get(), self.share.get()
         point = getattr(self, 'point', None)
-        if not prompt or not model:
+        if (not prompt and not spoken) or not model:
             if not model:
                 self.view('settings')
             self.info.set('Enter a model ID and a request.')
             return
         try:
             api.endpoint(base)
-            self.config.parent.mkdir(parents=True, exist_ok=True)
-            self.config.write_text(json.dumps(dict(base=base, model=model, decision_model=decision,share=share)), 'utf8')
+            if not spoken:
+                self.persist()
         except (ValueError, OSError) as exc:
             self.info.set(str(exc)[:120])
             return
-        if self.page=='task':
+        if spoken or self.page=='task':
+            fish = self.fish.get().strip()
+            self.listener.stop()
             self.target = None
             self.target_label.set('Ctrl+Shift+F8 points at a specific app (optional)')
             def operate(cancel):
                 import live_control
                 def progress(message):
                     self.queue.put((cancel,None,message,None))
-                return live_control.run(base,model,decision,key,prompt,share,cancel,progress)
+                request = voice.listen(fish,cancel,progress) if spoken else prompt
+                if cancel.is_set():
+                    raise InterruptedError
+                if spoken:
+                    progress('Heard: '+request)
+                answer = live_control.run(base,model,decision,key,request,share,cancel,progress)
+                return answer
             def finished(summary):
                 self.write(summary)
                 self.info.set('Task stopped' if summary.startswith('Decision model') else 'Session ended')
             self.hidden_root = self.root.state()=='normal'
-            self.window.withdraw()
             if self.hidden_root:
                 self.root.withdraw()
             try:
                 self.feedback.begin()
+                if spoken:
+                    self.feedback.update('Connecting to Fish Audio')
                 self.start('Live control  |  Double Esc stops',operate,finished,acting=True)
                 self.live_active = True
             except Exception as exc:
