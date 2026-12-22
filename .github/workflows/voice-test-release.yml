@@ -1,4 +1,4 @@
-﻿name: AirDesk Windows test release
+name: AirDesk Windows test release
 on:
   push:
     branches: [voice-testing]
@@ -21,12 +21,12 @@ jobs:
       - run: cargo build --release --locked
       - run: cargo build --release --locked --manifest-path agent/Cargo.toml
       - run: python -m pip install -r requirements.txt
-      - run: python -m unittest test_assistant test_go test_live_control
+      - run: python -m unittest test_assistant test_go test_live_control test_voice
       - run: python -m PyInstaller --noconfirm AirDesk.spec
       - run: Move-Item 'dist/Air Desk.exe' 'dist/AirDesk-Test.exe'
       - name: Publish test prerelease
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "voice-test-${{ github.run_id }}" 'dist/AirDesk-Test.exe' --target "${{ github.sha }}" --title "AirDesk Voice Test" --notes "Windows x64 with opt-in live desktop control. Select a vision model. Live mode sends all screens each step. Double Esc stops." --prerelease --latest=false
+          gh release create "voice-test-${{ github.run_id }}" 'dist/AirDesk-Test.exe' --target "${{ github.sha }}" --title "AirDesk Voice Test" --notes "Windows x64. Live tasks follow newly opened windows and share one monitor or detail per step. Double Esc stops. Voice supports Fish STT and TTS, or local Whisper input with the optional voice pack. See README for setup." --prerelease --latest=false
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
