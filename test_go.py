@@ -32,6 +32,7 @@ class GoTests(unittest.TestCase):
     def check_panel(self, app):
         panel = app.assistant
         panel.show()
+        panel.view("plan")
         panel.window.withdraw()
         panel.model.set('fixture')
         panel.share.set(False)

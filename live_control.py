@@ -35,7 +35,13 @@ like ["ctrl","a"] or ["enter"]. Use ctrl/shift/alt, letters, digits, arrows,
 enter, space, tab, esc, backspace, home, end, pageup, pagedown. wait has no fields.
 For whole windows prefer focus, maximize, minimize, restore, move_left, move_right
 with window index if provided. open_url takes url. For overlays use drag.
-If no progress, try a different method or stop. Never invent locations."""
+Prefer direct window actions, open_url and shortcuts over hunting for buttons.
+If a target is small or uncertain, inspect it first with {"verb":"zoom","x":400,"y":250}.
+Zoom only changes your next image. Coordinates always use the current image.
+Use {"verb":"overview"} to see all monitors again. After input you get the overview.
+Verify each result using the new screenshot, never assume a dispatched action worked.
+If feedback shows no change, do not click nearby. Inspect, use a shortcut or stop.
+If you cannot see the requested target, do not guess. Explain the obstacle and stop. Never invent locations."""
 
 MOD = {'ctrl':17,'shift':16,'alt':18}
 KEY = dict(enter=13, space=32, tab=9, esc=27, backspace=8, home=36, end=35,
@@ -221,21 +227,68 @@ def live_review(context, action, observation, snap, size, rect, foreground):
     return state
 
 
+def visual_change(before,after,point):
+    if before.size != after.size:
+        return True
+    def difference(a,b):
+        return ImageStat.Stat(ImageChops.difference(a,b)).mean
+    if max(difference(before.resize((192,108)),after.resize((192,108)))) > 2.5:
+        return True
+    if point:
+        x,y = point
+        box = (x-65,y-45,x+65,y+45)
+        return max(difference(before.crop(box),after.crop(box))) > 4
+    return False
+
+
+def zoom_box(point, size):
+    width,height = min(960,size[0]),min(640,size[1])
+    x,y = [max(0,min(v-d//2,n-d)) for v,d,n in zip(point,(width,height),size)]
+    return (x,y,x+width,y+height)
+
+
+def check_miss(point,misses):
+    if any((x-point[0])**2+(y-point[1])**2 < 36**2 for x,y in misses):
+        raise ValueError('That location did not respond. Stopped before clicking it again.')
+    if len(misses)>=2:
+        raise ValueError('Two targets showed no visible response. Stopped to avoid guessing.')
+
+
 def loop(base,model,decision,key_value,prompt,share,cancel,progress):
     history = []
+    crop = previous = last_point = None
+    misses = []
+    feedback = "First observation"
+    clicks = {'click','double_click','right_click','drag'}
     context = dict(request=prompt,completed_steps=history,app=None)
     if decision:
         verdict,reason = api.judge(base,decision,key_value,cancel,context)
         if verdict != 'continue':
-            return f'Decision model ({decision}) before planning [{verdict}]. {reason}'
+            raise ValueError(f'Decision model ({decision}) before planning [{verdict}]. {reason}')
     pause(cancel,.4)
     for i in range(17):
         pause(cancel)
-        progress(f'Checking screen {i+1}')
+        progress('Finding the target' if not history else
+                 'Checking  |  '+history[-1].get('purpose','Inspecting the current view'))
         snap = desktop.observe(cancel,share,None,None,False)
         rect,fg = geometry(),u.GetForegroundWindow()
         original = grab()
-        image = original.copy()
+        desktop_rect = rect
+        if previous is not None:
+            responded = visual_change(previous,original,last_point)
+            feedback = 'Visible change. Verify the goal.' if responded else 'No clear change. Check before continuing.'
+            if history[-1]['verb'] in clicks:
+                if responded:
+                    misses.clear()
+                else:
+                    misses.append(last_point)
+            previous = None
+        if crop:
+            left,top,right,bottom = crop
+            rect = (rect[0]+left,rect[1]+top,right-left,bottom-top)
+            image = original.crop(crop)
+        else:
+            image = original.copy()
         image.thumbnail((1920,1200))
         data = io.BytesIO()
         image.save(data,'JPEG',quality=90)
@@ -244,7 +297,7 @@ def loop(base,model,decision,key_value,prompt,share,cancel,progress):
         payload[0]['content'] = SYSTEM
         part = payload[1]['content'][0]
         part['text'] = json.dumps(dict(json.loads(part['text']), image_size=image.size,
-                                        dispatched=history, remaining=16-i))
+                                        dispatched=history, remaining=16-i, zoomed=bool(crop), feedback=feedback))
         pause(cancel)
         reply = api.complete(base,model,key_value,payload,cancel)
         pause(cancel)
@@ -258,10 +311,27 @@ def loop(base,model,decision,key_value,prompt,share,cancel,progress):
             return result['answer'] or 'Model stopped without a summary.'
         if i >= 16:
             raise ValueError('Reached the 16-action limit. Check the last result.')
-        a = validate(result['action'],snap,image.size,rect)
+        raw = result['action']
+        if isinstance(raw,dict) and raw.get('verb') in ('zoom','overview'):
+            if raw['verb']=='zoom':
+                x,y = coords(raw,image.size,rect)
+                crop = zoom_box((x-desktop_rect[0],y-desktop_rect[1]),original.size)
+                progress('Inspecting the target up close')
+            else:
+                crop = None
+            history.append(dict(verb=raw['verb']))
+            continue
+        a = validate(raw,snap,image.size,rect)
         v = a['verb']
-        if len(history)>=2 and history[-1]==history[-2]==a and v not in ('scroll','wait'):
+        if len(history)>=2 and all(all(h.get(k)==val for k,val in a.items()) for h in history[-2:]) and v not in ('scroll','wait'):
             raise ValueError('Stopped repeated input. Check the current screen.')
+        last_point = None
+        if v in POINT:
+            px,py = coords(a,image.size,rect)
+            last_point = (px-desktop_rect[0],py-desktop_rect[1])
+            if v in clicks:
+                check_miss(last_point,misses)
+        progress(f'{i+1}/16  {v.replace("_"," ").title()}  |  '+result['answer'])
         if decision:
             review = live_review(context,a,result['answer'],snap,image.size,rect,fg)
             verdict,reason = api.judge(base,decision,key_value,cancel,review,review=True)
@@ -269,15 +339,17 @@ def loop(base,model,decision,key_value,prompt,share,cancel,progress):
                 return (f'Decision model ({decision}) blocked step {i+1} ({v}). '
                         f'{reason}\nProposed step: {review["purpose"]}')
         pause(cancel)
-        if rect != geometry() or fg != u.GetForegroundWindow():
+        if desktop_rect != geometry() or fg != u.GetForegroundWindow():
             raise ValueError('Focus or display changed. Send again when ready.')
         if v in POINT:
             pts = [coords(a,image.size,rect)]
             if v == 'drag':
                 pts.append(coords(a,image.size,rect,'to_'))
-            if changed(original,grab(),pts,rect):
+            if changed(original,grab(),pts,desktop_rect):
                 raise ValueError('Target changed while planning. Stopped before clicking.')
-        progress(f'{i+1}/16  {v}')
+        pause(cancel,.12)
         dispatch(a,snap,image.size,rect,cancel,fg)
-        history.append(a)
+        previous = original
+        crop = None
+        history.append(dict(a,purpose=result['answer'][:140],image_size=image.size))
         pause(cancel,.4)

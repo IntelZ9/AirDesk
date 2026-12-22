@@ -1,6 +1,7 @@
 """On-demand assistant with one approval per desktop plan."""
 import json
 import queue
+from pointer_feedback import Feedback
 import threading
 import time
 import tkinter as tk
@@ -19,6 +20,8 @@ INK, MUTED, MINT = '#f3f7fa', '#a1b5c8', '#64e6c1'
 class Assistant:
     def __init__(self, root, folder, reset_gestures=None):
         self.root = root
+        self.feedback = Feedback(root)
+        self.hidden_root = False
         self.reset_gestures = reset_gestures
         self.window = None
         self.config = folder / 'assistant.json'
@@ -30,10 +33,55 @@ class Assistant:
         self.last_escape = -10
         self.live_active = False
 
+    def new_task(self):
+        self.show()
+        if not self.token:
+            self.view('task')
+
+    def view(self, mode):
+        if self.token:
+            return
+        if self.pending:
+            self.stop()
+        self.page = mode
+        for widget in self.pages:
+            widget.grid_remove()
+        for widget in self.views[mode]:
+            widget.grid()
+        self.window.title('AirDesk  /  '+mode.title())
+        self.window.geometry(f"660x{min({'task':470,'settings':460,'plan':585}[mode],self.window.winfo_screenheight()-70)}")
+        if mode=='plan':
+            self.approve.pack(side='right')
+        else:
+            self.approve.pack_forget()
+        self.action.configure(text='Run task' if mode=='task' else 'Plan')
+        self.subtitle.configure(text={'task':'All screens shared during tasks    /    Double Esc stops',
+                                      'settings':'Choose a vision model for desktop tasks',
+                                      'plan':'Review the steps before pressing Go'}[mode])
+        for name,tab in self.tabs.items():
+            tab.config(bg='#b79aff' if name==mode else FIELD,fg=BG if name==mode else INK)
+        if mode!='settings':
+            self.prompt.focus_set()
+
+    def save_settings(self):
+        try:
+            api.endpoint(self.url.get().strip())
+            self.config.parent.mkdir(parents=True,exist_ok=True)
+            self.config.write_text(json.dumps(dict(base=self.url.get().strip(),model=self.model.get().strip(),
+                decision_model=self.decision.get().strip(),share=self.share.get())), 'utf8')
+        except (ValueError,OSError) as exc:
+            self.info.set(str(exc)[:120])
+            return
+        self.info.set('Settings saved. API key stays in memory for this session.')
+        self.view('task')
+
     def show(self):
         if self.window:
+            if self.live_active:
+                return
             self.window.deiconify()
             self.window.lift()
+            self.view("settings")
             return
         try:
             settings = json.loads(self.config.read_text('utf8'))
@@ -43,7 +91,7 @@ class Assistant:
             settings = {}
         w = self.window = tk.Toplevel(self.root, bg=BG)
         w.title('Air Desk  |  Assistant')
-        w.protocol('WM_DELETE_WINDOW', self.close)
+        w.protocol('WM_DELETE_WINDOW', self.dismiss)
         w.columnconfigure(0, weight=1)
         w.rowconfigure(5, weight=1)
         w.geometry(f'660x{min(730, w.winfo_screenheight()-90)}')
@@ -53,9 +101,9 @@ class Assistant:
         self.key = tk.StringVar()
         self.model_fields = []
         self.url.trace_add('write', self.endpoint_changed)
-        self.share = tk.BooleanVar(value=True)
+        self.share = tk.BooleanVar(value=settings.get("share",True))
         self.image = tk.BooleanVar()
-        self.live = tk.BooleanVar()
+
         self.target_label = tk.StringVar(value='Ctrl+Shift+F8 points at a specific app (optional)')
         self.info = tk.StringVar(value='Ready  ·  Double Esc stops the current request')
 
@@ -74,10 +122,16 @@ class Assistant:
                              padx=12, pady=7, font=('Segoe UI', 10, 'bold'), cursor='hand2')
 
         header = row(0)
-        label(header, 'Assistant', 17, INK).pack(side='left')
-        button(header, 'Load models', self.load_models).pack(side='right', padx=8)
-        label(header, 'Freefall  /  Windows', 10, MINT).pack(side='right')
-        form = row(1, CARD)
+        label(header,'AirDesk',16,'#c7afff').pack(side='left',padx=(0,22))
+        self.tabs = {}
+        for mode,caption in [('task','New task'),('plan','Plan'),('settings','Settings')]:
+            tab = button(header,caption,lambda m=mode:self.view(m))
+            tab.pack(side='left',padx=3)
+            self.tabs[mode] = tab
+        self.subtitle = label(w,'',10,'#c7afff')
+        self.subtitle.grid(row=1,column=0,sticky='nw',padx=20)
+        header.grid_configure(pady=(15,10))
+        form = row(2, CARD)
         form.columnconfigure(1, weight=1)
         for i, (name, var) in enumerate([('API base URL', self.url), ('Planning model', self.model),
                                          ('Decision model  ·  optional', self.decision),
@@ -92,11 +146,14 @@ class Assistant:
             field.grid(row=i, column=1, sticky='ew', padx=10, pady=4, ipady=2)
         label(form, 'Leave the decision model blank for single-model use. Both share the URL and key.', 9).grid(
             row=4, columnspan=2, sticky='w', padx=10, pady=(0, 6))
+        tk.Checkbutton(form,text='Share window titles for better targeting',variable=self.share,
+                       command=self.scope_changed,bg=CARD,fg=INK,selectcolor=FIELD).grid(row=5,columnspan=2,sticky='w',padx=10)
+        button(form,'Load models',self.load_models).grid(row=6,column=0,pady=8)
+        button(form,'Save settings',self.save_settings,True).grid(row=6,column=1,sticky='e',padx=12)
         scope = row(2)
         button(scope, 'Clear pointer', self.clear).pack(side='right')
-        for caption, var in [('Share visible window titles across the desktop', self.share),
-                             ('Include one screenshot of all monitors in a plan', self.image),
-                             ('Live control: Send runs actions and shares all screens each step', self.live)]:
+        for caption, var in [('Share visible window titles',self.share),
+                             ('Include a screenshot in the plan',self.image)]:
             tk.Checkbutton(scope, text=caption, variable=var, bg=BG, selectcolor=FIELD,
                            fg=INK, activebackground=BG, activeforeground=INK,
                            command=self.scope_changed).pack(anchor='w')
@@ -110,7 +167,10 @@ class Assistant:
         controls = row(4)
         button(controls, 'Dictate', self.voice).pack(side='left')
         button(controls, 'Stop', self.stop).pack(side='left', padx=8)
-        button(controls, 'Send', self.send, True).pack(side='right')
+        self.action = button(controls,'Run task',self.send,True)
+        self.action.config(bg='#bc9aff',activebackground='#d4c2ff')
+        self.action.pack(side='right')
+        label(controls,'Ctrl + Enter',9).pack(side='right',padx=10)
         out = row(5, CARD)
         scroll = tk.Scrollbar(out)
         scroll.pack(side='right', fill='y')
@@ -125,13 +185,10 @@ class Assistant:
         self.approve.config(state='disabled')
         tk.Label(bottom, textvariable=self.info, fg=MINT, bg=BG, wraplength=420,
                  font=('Segoe UI', 10), justify='left').pack(side='left')
-        self.write('Live control needs a vision model. Send hides this panel and runs up to 16 actions. '
-                   'Double Esc stops. Use only with a trusted endpoint.\n\n'
-                   'Describe the whole task. Send shares the checked desktop context with your endpoint. '
-                   'Pointing also includes that window’s accessible controls and field values. '
-                   'A screenshot can include private content.\n\n'
-                   'Review the numbered plan and press Go once to run it. Stop or double Escape cancels the remaining steps.')
-        self.prompt.focus_set()
+        self.pages = [form,scope,self.prompt,controls,out]
+        self.views = dict(settings=[form],task=[self.prompt,controls,out],plan=[scope,self.prompt,controls,out])
+        self.write('What would you like to do?\n\nDescribe the result you want. AirDesk will work on your desktop and check each step. Run task shares all monitors with the selected model.')
+        self.view('settings')
         self.held.clear()
         self.last_escape = -10
 
@@ -173,9 +230,14 @@ class Assistant:
         self.out.insert('end', text)
         self.out.config(state='disabled')
 
+    def dismiss(self):
+        self.stop()
+        self.window.withdraw()
+
     def close(self):
         if self.window:
             self.clear()
+            self.feedback.close()
             self.key.set('')
             self.window.destroy()
             self.window = None
@@ -183,10 +245,15 @@ class Assistant:
     def restore_live(self):
         if self.live_active:
             self.live_active = False
+            if self.hidden_root:
+                self.root.deiconify()
+                self.hidden_root = False
             self.window.deiconify()
             self.window.lift()
 
     def cancel_task(self):
+        if self.live_active:
+            self.feedback.finish('Task cancelled',True)
         self.restore_live()
         self.acting = False
         if self.token:
@@ -240,14 +307,18 @@ class Assistant:
             if now - self.last_escape < .65:
                 self.stop()
             self.last_escape = now
-        if 119 in new and pressed(17) and pressed(16):
+        if self.page=='plan' and not self.token and 119 in new and pressed(17) and pressed(16):
             self.pick()
         while not self.queue.empty():
             token, done, result, error = self.queue.get()
             if token is self.token and not token.is_set():
                 if done is None:
+                    if self.live_active:
+                        self.feedback.update(result)
                     self.info.set(result)
                     continue
+                if self.live_active:
+                    self.feedback.finish(error or result,bool(error or str(result).startswith('Decision model')))
                 self.restore_live()
                 self.token = None
                 self.acting = False
@@ -270,7 +341,7 @@ class Assistant:
             self.target_label.set('Sharing controls  ·  ' + target['app'] + '  ·  ' + target['title'][:20])
             self.share.set(True)
             self.info.set('Selected  ·  Nothing shared yet')
-            self.show()
+            self.window.deiconify()
             self.prompt.focus_force()
         self.start('Selecting app…', lambda c: bridge.freefall('pick', c, hwnd=hwnd), selected)
 
@@ -283,7 +354,7 @@ class Assistant:
         self.start('Listening once…', bridge.dictate, heard)
 
     def send(self):
-        if self.token:
+        if self.token or self.page=='settings':
             return
         if self.pending:
             self.stop()
@@ -293,30 +364,41 @@ class Assistant:
         target, image, share = self.target, self.image.get(), self.share.get()
         point = getattr(self, 'point', None)
         if not prompt or not model:
+            if not model:
+                self.view('settings')
             self.info.set('Enter a model ID and a request.')
             return
         try:
             api.endpoint(base)
             self.config.parent.mkdir(parents=True, exist_ok=True)
-            self.config.write_text(json.dumps(dict(base=base, model=model, decision_model=decision)), 'utf8')
+            self.config.write_text(json.dumps(dict(base=base, model=model, decision_model=decision,share=share)), 'utf8')
         except (ValueError, OSError) as exc:
             self.info.set(str(exc)[:120])
             return
-        if self.live.get():
-            if target:
-                self.info.set('Clear pointer first. Live control works across the entire desktop.')
-                return
+        if self.page=='task':
+            self.target = None
+            self.target_label.set('Ctrl+Shift+F8 points at a specific app (optional)')
             def operate(cancel):
                 import live_control
                 def progress(message):
-                    self.queue.put((cancel,None,message + '  |  Double Esc stops',None))
+                    self.queue.put((cancel,None,message,None))
                 return live_control.run(base,model,decision,key,prompt,share,cancel,progress)
             def finished(summary):
                 self.write(summary)
-                self.info.set('Live session ended')
-            self.start('Live control  |  Double Esc stops',operate,finished,acting=True)
-            self.live_active = True
+                self.info.set('Task stopped' if summary.startswith('Decision model') else 'Session ended')
+            self.hidden_root = self.root.state()=='normal'
             self.window.withdraw()
+            if self.hidden_root:
+                self.root.withdraw()
+            try:
+                self.feedback.begin()
+                self.start('Live control  |  Double Esc stops',operate,finished,acting=True)
+                self.live_active = True
+            except Exception as exc:
+                self.feedback.close()
+                self.live_active = True
+                self.restore_live()
+                self.write(str(exc))
             return
 
         def ask(cancel):

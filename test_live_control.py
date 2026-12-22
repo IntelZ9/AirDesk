@@ -105,3 +105,36 @@ class LiveTests(unittest.TestCase):
         self.assertIn(live.api.LIVE_REVIEW,payload[0]['content'])
         self.assertEqual(json.loads(payload[1]['content'])['purpose'],'Move shape')
         send.assert_not_called()
+
+    def test_zoom_mapping(self):
+        box = live.zoom_box((3700,1020),(3840,1080))
+        self.assertEqual(box,(2880,440,3840,1080))
+        self.assertEqual(live.coords(dict(x=5,y=10),(960,640),
+                                     (box[0]-1920,box[1],960,640)),(965,450))
+
+    def test_no_retry_near_miss(self):
+        with self.assertRaisesRegex(ValueError,'again'):
+            live.check_miss((100,104),[(105,99)])
+        live.check_miss((900,700),[(105,99)])
+        with self.assertRaisesRegex(ValueError,'Two targets'):
+            live.check_miss((1000,700),[(105,99),(900,700)])
+
+    def test_visual_feedback(self):
+        first = Image.new('RGB',(1920,1080))
+        after = first.copy()
+        after.paste('white',(95,95,115,115))
+        self.assertFalse(live.visual_change(first,first,(100,100)))
+        self.assertTrue(live.visual_change(first,after,(100,100)))
+
+    def test_unchanged_screen_stops_nearby_clicks(self):
+        frame = Image.new('RGB',(200,100))
+        replies = [json.dumps(dict(answer='Click icon',action=dict(verb='click',x=x,y=45)))
+                   for x in (100,103)]
+        with patch.object(live,'geometry',return_value=self.rect), patch.object(
+                live,'grab',return_value=frame), patch.object(
+                live.api,'complete',side_effect=replies) as model, patch.object(
+                live,'dispatch') as send, patch.object(live,'u'):
+            with self.assertRaisesRegex(ValueError,'again'):
+                live.loop('','model','','','click',False,self.cancel,Mock())
+            send.assert_called_once()
+            self.assertIn('No clear change',model.call_args.args[3][1]['content'][0]['text'])

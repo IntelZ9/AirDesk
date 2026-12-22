@@ -31,15 +31,17 @@ Camera selection, shortcut, motion sliders and the facing-camera preference are 
 
 ## Live control
 
-Open **Assistant**, choose a vision model with OpenAI-compatible chat completions, clear any pointer and check **Live control**. Describe the goal and press **Send**. This starts input immediately. Double-tap **Esc** to stop. The panel hides during the task and returns when it ends.
+Open **Assistant** to set your vision model and endpoint. Save settings, or open **New task** directly from the main window. Describe your goal and press **Run task** or Ctrl+Enter. This starts input immediately. Double-tap **Esc** to stop. The panel hides during the task and returns when it ends.
+
+The purple arrow and status bubble indicate an active task. The arrow returns to normal when the task ends. AirDesk can inspect a smaller screen area and stops repeated clicks when targets do not visibly respond.
 
 Live control sends all monitors to the configured endpoint on each turn, even when the single screenshot option is off. Close private windows and hide the camera preview first. Use a trusted model and supervise the task. Screen content can mislead models. Keep sensitive and irreversible tasks manual.
 
 The model can move, click, double-click, right-click, drag, scroll, type single-line text and use common shortcuts. It can also use window operations when title sharing is on. Each action gets a fresh observation, up to 16 actions per request. An optional decision model reviews each proposed action separately. Each call can incur charges. A changed target, focus change, protected window or overlay missing from captures can prevent interaction.
 
-## Assistant with Live control off (Freefall integration)
+## Optional Plan tab (Freefall integration)
 
-Open **Assistant** in the top bar. Gestures still work independently. Stop the camera to use the assistant alone. Choose **Send** to request a plan. **Go** approves the entire numbered sequence.
+Open **Assistant** in the top bar. Gestures still work independently. Stop the camera to use the assistant alone. Choose the **Plan** tab and press **Plan** to request a preview. **Go** approves the entire numbered sequence.
 
 1. Enter an OpenAI-compatible API base URL (for example `http://127.0.0.1:11434/v1` or `https://your-server.example/v1`), the exact model ID and an optional bearer key. The server must implement non-streaming `POST /chat/completions`. The app accepts a full Chat Completions URL too. It does not install or start a model.
 2. Type a request, or choose **Dictate** and speak once. Review the transcript. Dictation uses the default microphone and the first installed Windows desktop speech recognizer. It requires Windows PowerShell, System.Speech and a supported speech language. Raw audio stays local.
