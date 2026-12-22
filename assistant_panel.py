@@ -28,6 +28,7 @@ class Assistant:
         self.held = set()
         self.acting = False
         self.last_escape = -10
+        self.live_active = False
 
     def show(self):
         if self.window:
@@ -54,6 +55,7 @@ class Assistant:
         self.url.trace_add('write', self.endpoint_changed)
         self.share = tk.BooleanVar(value=True)
         self.image = tk.BooleanVar()
+        self.live = tk.BooleanVar()
         self.target_label = tk.StringVar(value='Ctrl+Shift+F8 points at a specific app (optional)')
         self.info = tk.StringVar(value='Ready  ·  Double Esc stops the current request')
 
@@ -93,7 +95,8 @@ class Assistant:
         scope = row(2)
         button(scope, 'Clear pointer', self.clear).pack(side='right')
         for caption, var in [('Share visible window titles across the desktop', self.share),
-                             ('Include a screenshot of all monitors', self.image)]:
+                             ('Include one screenshot of all monitors in a plan', self.image),
+                             ('Live control: Send runs actions and shares all screens each step', self.live)]:
             tk.Checkbutton(scope, text=caption, variable=var, bg=BG, selectcolor=FIELD,
                            fg=INK, activebackground=BG, activeforeground=INK,
                            command=self.scope_changed).pack(anchor='w')
@@ -122,7 +125,9 @@ class Assistant:
         self.approve.config(state='disabled')
         tk.Label(bottom, textvariable=self.info, fg=MINT, bg=BG, wraplength=420,
                  font=('Segoe UI', 10), justify='left').pack(side='left')
-        self.write('Describe the whole task. Send shares the checked desktop context with your endpoint. '
+        self.write('Live control needs a vision model. Send hides this panel and runs up to 16 actions. '
+                   'Double Esc stops. Use only with a trusted endpoint.\n\n'
+                   'Describe the whole task. Send shares the checked desktop context with your endpoint. '
                    'Pointing also includes that window’s accessible controls and field values. '
                    'A screenshot can include private content.\n\n'
                    'Review the numbered plan and press Go once to run it. Stop or double Escape cancels the remaining steps.')
@@ -175,7 +180,14 @@ class Assistant:
             self.window.destroy()
             self.window = None
 
+    def restore_live(self):
+        if self.live_active:
+            self.live_active = False
+            self.window.deiconify()
+            self.window.lift()
+
     def cancel_task(self):
+        self.restore_live()
         self.acting = False
         if self.token:
             self.token.set()
@@ -236,6 +248,7 @@ class Assistant:
                 if done is None:
                     self.info.set(result)
                     continue
+                self.restore_live()
                 self.token = None
                 self.acting = False
                 if error:
@@ -289,6 +302,23 @@ class Assistant:
         except (ValueError, OSError) as exc:
             self.info.set(str(exc)[:120])
             return
+        if self.live.get():
+            if target:
+                self.info.set('Clear pointer first. Live control works across the entire desktop.')
+                return
+            def operate(cancel):
+                import live_control
+                def progress(message):
+                    self.queue.put((cancel,None,message + '  |  Double Esc stops',None))
+                return live_control.run(base,model,decision,key,prompt,share,cancel,progress)
+            def finished(summary):
+                self.write(summary)
+                self.info.set('Live session ended')
+            self.start('Live control  |  Double Esc stops',operate,finished,acting=True)
+            self.live_active = True
+            self.window.withdraw()
+            return
+
         def ask(cancel):
             def inspect():
                 return desktop.observe(cancel, share, target, point, image)

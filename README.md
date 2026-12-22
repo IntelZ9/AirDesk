@@ -29,7 +29,15 @@ Camera frames are processed locally using MediaPipe and OpenCV. AirDesk does not
 
 Camera selection, shortcut, motion sliders and the facing-camera preference are saved in `%LOCALAPPDATA%\Air Desk\settings.json`.
 
-## Assistant (Freefall integration)
+## Live control
+
+Open **Assistant**, choose a vision model with OpenAI-compatible chat completions, clear any pointer and check **Live control**. Describe the goal and press **Send**. This starts input immediately. Double-tap **Esc** to stop. The panel hides during the task and returns when it ends.
+
+Live control sends all monitors to the configured endpoint on each turn, even when the single screenshot option is off. Close private windows and hide the camera preview first. Use a trusted model and supervise the task. Screen content can mislead models. Keep sensitive and irreversible tasks manual.
+
+The model can move, click, double-click, right-click, drag, scroll, type single-line text and use common shortcuts. It can also use window operations when title sharing is on. Each action gets a fresh observation, up to 16 actions per request. An optional decision model reviews each proposed action separately. Each call can incur charges. A changed target, focus change, protected window or overlay missing from captures can prevent interaction.
+
+## Assistant with Live control off (Freefall integration)
 
 Open **Assistant** in the top bar. Gestures still work independently. Stop the camera to use the assistant alone. Choose **Send** to request a plan. **Go** approves the entire numbered sequence.
 
@@ -71,7 +79,7 @@ cargo build --release
 cargo build --release --locked --manifest-path agent/Cargo.toml
 py -3.12 -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
-.\.venv\Scripts\python.exe -m unittest test_assistant test_go
+.\.venv\Scripts\python.exe -m unittest test_assistant test_go test_live_control
 .\.venv\Scripts\python.exe -m PyInstaller --noconfirm AirDesk.spec
 ```
 

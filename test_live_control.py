@@ -1,0 +1,72 @@
+import ctypes
+import json
+import threading
+import unittest
+from unittest.mock import patch, Mock
+from PIL import Image
+import live_control as live
+
+
+class LiveTests(unittest.TestCase):
+    def setUp(self):
+        self.cancel = threading.Event()
+        self.rect = (-100,0,200,100)
+        self.size = (100,50)
+        self.drag = dict(verb='drag',x=0,y=0,to_x=99,to_y=49)
+
+    def test_scale(self):
+        self.assertEqual(live.coords(self.drag,self.size,self.rect),(-99,1))
+        self.assertEqual(live.coords(self.drag,self.size,self.rect,'to_'),(99,99))
+        self.assertEqual(ctypes.sizeof(live.Input),40)
+
+    def test_bounds(self):
+        for action in [dict(self.drag,x=True),dict(self.drag,to_y=50),
+                       dict(verb='hotkey',keys=['win','r']),dict(verb='shell'),
+                       dict(verb='scroll',ticks=900,x=0,y=0)]:
+            with self.assertRaises(ValueError):
+                live.validate(action,{},self.size,self.rect)
+
+    @patch.object(live,'u')
+    def test_cancel_drag(self,u):
+        u.GetAsyncKeyState.return_value = 0
+        u.mouse_event.side_effect = lambda *_: self.cancel.set()
+        with self.assertRaises(InterruptedError):
+            live.dispatch(self.drag,{},self.size,self.rect,self.cancel,1)
+        self.assertEqual([x.args[0] for x in u.mouse_event.call_args_list],[2,4])
+
+    @patch.object(live,'u')
+    def test_input(self,u):
+        u.GetAsyncKeyState.return_value = 0
+        u.GetForegroundWindow.return_value = 1
+        u.SendInput.return_value = 1
+        for action in [dict(verb='type',text='ab'),dict(verb='hotkey',keys=['ctrl','a']),
+                       dict(verb='double_click',x=1,y=1),dict(verb='right_click',x=1,y=1),
+                       dict(verb='scroll',ticks=-2,x=1,y=1)]:
+            live.dispatch(action,{},self.size,self.rect,self.cancel,1)
+        self.assertEqual(u.SendInput.call_count,8)
+        self.assertEqual([x.args[0] for x in u.mouse_event.call_args_list],[2,4,2,4,8,16,2048])
+
+    def simulate(self,stale=False):
+        black = Image.new('RGB',(200,100))
+        white = Image.new('RGB',(200,100),'white')
+        replies = [json.dumps(dict(answer='drag',action=self.drag)),
+                   json.dumps(dict(answer='Moved',action=None))]
+        with patch.object(live,'geometry',return_value=self.rect), patch.object(
+                live,'grab',side_effect=[black,white if stale else black,white]), patch.object(
+                live.api,'complete',side_effect=replies) as model, patch.object(
+                live,'dispatch') as send, patch.object(live,'u'):
+            if stale:
+                with self.assertRaisesRegex(ValueError,'Target changed'):
+                    live.loop('','model','','','move',False,self.cancel,Mock())
+                send.assert_not_called()
+            else:
+                self.assertEqual(live.loop('','model','','','move',False,self.cancel,Mock()),'Moved')
+                self.assertEqual(send.call_count,1)
+                frames = [req.args[3][1]['content'][1] for req in model.call_args_list]
+                self.assertNotEqual(frames[0],frames[1])
+
+    def test_feedback(self):
+        self.simulate()
+
+    def test_stale(self):
+        self.simulate(True)
