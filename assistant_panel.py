@@ -92,10 +92,12 @@ class Assistant:
         phrase = ' '.join(self.phrase.get().split())
         fish = self.fish.get().strip()
         model = self.model.get().strip()
-        if self.enabled.get() and (not fish or not model or not 2<=len(phrase)<=60):
-            raise ValueError('Enter a model, Fish Audio key and a wake phrase of 2 to 60 characters.')
+        if self.enabled.get() and (not model or not 2<=len(phrase)<=60):
+            raise ValueError('Enter your planning model and a wake phrase of 2 to 60 characters.')
+        if self.enabled.get() and not self.local_voice.get() and not fish:
+            raise ValueError('Enter a Fish Audio key or select Windows speech.')
         voice.save(self.config,base,model,self.decision.get().strip(),self.share.get(),
-                   self.key.get().strip(),fish,phrase,self.enabled.get())
+                   self.key.get().strip(),fish,phrase,self.enabled.get(),self.local_voice.get())
         self.armed = self.enabled.get()
         self.saved_phrase = phrase
         self.listener.stop()
@@ -152,6 +154,7 @@ class Assistant:
         self.fish = tk.StringVar()
         self.saved_phrase = settings.get('phrase','Hey AirDesk')
         self.phrase = tk.StringVar(value=self.saved_phrase)
+        self.local_voice = tk.BooleanVar(value=settings.get('local_voice',False))
         self.enabled = tk.BooleanVar(value=settings.get('voice',False))
         key_error = False
         try:
@@ -160,7 +163,7 @@ class Assistant:
         except (ValueError,TypeError):
             key_error = True
             self.enabled.set(False)
-        self.armed = bool(self.enabled.get() and self.fish.get() and self.saved_phrase and self.model.get())
+        self.armed = bool(self.enabled.get() and (self.local_voice.get() or self.fish.get()) and self.saved_phrase and self.model.get())
         self.model_fields = []
         self.url.trace_add('write', self.endpoint_changed)
         self.share = tk.BooleanVar(value=settings.get("share",True))
@@ -213,10 +216,10 @@ class Assistant:
                      row=i,column=1,sticky='ew',padx=10,pady=4,ipady=2)
         opts = tk.Frame(form,bg=CARD)
         opts.grid(row=6,columnspan=2,sticky='w',padx=8)
-        for caption,var in [('Enable wake phrase',self.enabled),('Share window titles',self.share)]:
+        for caption,var in [('Enable wake phrase',self.enabled),('Windows speech',self.local_voice),('Share window titles',self.share)]:
             tk.Checkbutton(opts,text=caption,variable=var,command=self.scope_changed,bg=CARD,fg=INK,
                            activebackground=CARD,activeforeground=INK,selectcolor=FIELD).pack(side='left')
-        label(form,'Wake detection is local. After the phrase, Fish Audio hears one task. AirDesk runs it immediately.',9).grid(
+        label(form,'Windows speech skips Fish Audio. Either mode sends the transcript to your planner and runs it.',9).grid(
             row=7,columnspan=2,sticky='w',padx=10)
         button(form,'Load models',self.load_models).grid(row=8,column=0,pady=8)
         button(form,'Save settings',self.save_settings,True).grid(row=8,column=1,sticky='e',padx=12)
@@ -264,7 +267,7 @@ class Assistant:
                 self.armed = False
                 self.listener.stop()
                 self.mic.set('Save voice settings')
-        for var in (self.fish,self.url,self.key,self.model,self.decision,self.enabled,self.phrase):
+        for var in (self.fish,self.url,self.key,self.model,self.decision,self.enabled,self.phrase,self.local_voice):
             var.trace_add('write',edited)
         if key_error:
             self.info.set('Windows could not unlock the saved keys. Enter and save them again.')
@@ -457,6 +460,7 @@ class Assistant:
             self.info.set(str(exc)[:120])
             return
         if spoken or self.page=='task':
+            local = self.local_voice.get()
             fish = self.fish.get().strip()
             self.listener.stop()
             self.target = None
@@ -465,7 +469,9 @@ class Assistant:
                 import live_control
                 def progress(message):
                     self.queue.put((cancel,None,message,None))
-                request = voice.listen(fish,cancel,progress) if spoken else prompt
+                request = prompt
+                if spoken:
+                    request = voice.local_task(cancel,progress) if local else voice.listen(fish,cancel,progress)
                 if cancel.is_set():
                     raise InterruptedError
                 if spoken:
@@ -481,7 +487,7 @@ class Assistant:
             try:
                 self.feedback.begin()
                 if spoken:
-                    self.feedback.update('Connecting to Fish Audio')
+                    self.feedback.update('Starting Windows speech' if local else 'Connecting to Fish Audio')
                 self.start('Live control  |  Double Esc stops',operate,finished,acting=True)
                 self.live_active = True
             except Exception as exc:

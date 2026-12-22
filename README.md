@@ -35,7 +35,9 @@ Switch between **Assistant** and **Camera settings** in the main window. Save se
 
 Choose a vision model, enter your Fish Audio API key with realtime write access, set a phrase such as "Hey AirDesk", enable the wake phrase and save. Wait for **Mic on**, say the phrase alone, then wait for the purple **Listening** bubble before giving one task. Windows desktop speech recognition listens locally on the default microphone while idle, including in the tray. Detection pauses during settings, plan review and tasks. A wake phrase is not speaker identification. Others nearby can trigger tasks. Disable the option and save to stop listening.
 
-After activation a Fish Audio Duplex call streams microphone audio until a final utterance or timeout. This can incur Fish Audio charges. Only the committed transcript goes into the normal live task flow, which can share screenshots with your planning provider. Double Escape stops the current task. The Dictate button remains a local alternative for drafting a request.
+For local transcription, select **Windows speech** in Assistant, save settings, and wait for the tone after your wake phrase. This skips Fish Audio entirely. The transcript still goes to your configured planner. For Fish Audio HTTP 402, check API credit and the key spending limit.
+
+With Windows speech off, after activation a Fish Audio Duplex call streams microphone audio until a final utterance or timeout. This can incur Fish Audio charges. Only the committed transcript goes into the normal live task flow, which can share screenshots with your planning provider. Double Escape stops the current task. The Dictate button remains a local alternative for drafting a request.
 
 ## Live control
 

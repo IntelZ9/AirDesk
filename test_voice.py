@@ -87,3 +87,20 @@ class VoiceTests(unittest.TestCase):
             finally:
                 a.close()
                 root.destroy()
+
+    def test_billing_error(self):
+        import websocket
+        with patch('websocket.create_connection',side_effect=websocket.WebSocketBadStatusException('test',402)),patch('sounddevice.RawInputStream') as mic:
+            with self.assertRaisesRegex(ValueError,'402.*credits.*spending limit'):
+                voice.listen('dummy',threading.Event(),lambda *_:None)
+            mic.assert_not_called()
+
+    def test_windows_task(self):
+        with patch('agent_bridge.run',return_value='Open Calculator') as helper,patch('websocket.create_connection') as connect:
+            self.assertEqual(voice.local_task(threading.Event(),lambda *_:None),'Open Calculator')
+            self.assertIn('Confidence',helper.call_args.args[0][-1])
+            connect.assert_not_called()
+        for transcript in ('','Cancel.'):
+            with patch('agent_bridge.run',return_value=transcript):
+                with self.assertRaises(ValueError):
+                    voice.local_task(threading.Event(),lambda *_:None)

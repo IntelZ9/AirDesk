@@ -34,10 +34,10 @@ def protect(value, service, decrypt=False):
         c.windll.kernel32.LocalFree(c.c_void_p(dst.data))
 
 
-def save(file,base,model,decision,share,key,fish,phrase,enabled):
+def save(file,base,model,decision,share,key,fish,phrase,enabled,local=False):
     data = dict(base=base,model=model,decision_model=decision,share=share,
                 key_dpapi=protect(key,'planner/'+base),fish_dpapi=protect(fish,'fish'),
-                phrase=phrase,voice=enabled)
+                phrase=phrase,voice=enabled,local_voice=local)
     file.parent.mkdir(parents=True,exist_ok=True)
     tmp = file.with_suffix('.tmp')
     tmp.write_text(json.dumps(data),'utf8')
@@ -178,7 +178,13 @@ def listen(key,cancel,progress):
     except sd.PortAudioError:
         raise ValueError('Check your default microphone and Windows microphone permissions.') from None
     except websocket.WebSocketBadStatusException as exc:
-        raise ValueError(f'Fish Audio connection refused (HTTP {exc.status_code}). Check your key and realtime access.') from None
+        hints = {
+            402:'Check API credits and the key spending limit, or select Windows speech in Assistant.',
+            401:'Check the Fish Audio API key in Assistant.',
+            403:'Check realtime:write permission on the Fish Audio key.',
+            429:'Too many calls. Wait and try again.'}
+        hint = hints.get(exc.status_code,'Check the Fish Audio service and try again.')
+        raise ValueError(f'Fish Audio HTTP {exc.status_code}. {hint}') from None
     except (ValueError,InterruptedError):
         raise
     except Exception:
@@ -187,3 +193,20 @@ def listen(key,cancel,progress):
         stopped.set()
         if ws:
             ws.close(timeout=.4)
+
+def local_task(cancel,progress):
+    import agent_bridge as bridge
+    progress('Windows speech - say your task after the tone')
+    shell = Path(os.environ['SystemRoot'])/'System32/WindowsPowerShell/v1.0/powershell.exe'
+    script = bridge.SPEECH.replace('$phrase=$recognizer.Recognize',
+        '[System.Media.SystemSounds]::Asterisk.Play(); $phrase=$recognizer.Recognize').replace(
+        'if ($phrase)', 'if ($phrase -and $phrase.Confidence -ge 0.65)')
+    try:
+        phrase = bridge.run([str(shell),'-NoProfile','-NonInteractive','-Command',script],b'',cancel,25)
+    except ValueError:
+        raise ValueError('Check your microphone and Windows desktop speech language.') from None
+    if not phrase:
+        raise ValueError('Windows could not hear a clear command. Please try again.')
+    if phrase.casefold().strip(' .!?') in ('stop','cancel','never mind','annulla'):
+        raise ValueError('Voice task cancelled.')
+    return phrase
