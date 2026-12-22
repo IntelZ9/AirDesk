@@ -8,3 +8,6 @@ shortcut.json
 settings.json
 test-profile/
 report.txt
+
+/target/
+/agent/target/

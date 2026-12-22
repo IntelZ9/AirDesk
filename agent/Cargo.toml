@@ -1,0 +1,15 @@
+[package]
+name = "airdesk-agent"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+freefall-windows = { git = "https://github.com/walidboulanouar/freefall.git", rev = "67d375713405aab12cea4bc5eadab121d822af71" }
+freefall-client-core = { git = "https://github.com/walidboulanouar/freefall.git", rev = "67d375713405aab12cea4bc5eadab121d822af71" }
+serde_json = "1"
+base64 = "0.22"
+
+[profile.release]
+strip = true
+opt-level = "s"

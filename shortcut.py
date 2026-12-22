@@ -1,6 +1,6 @@
 from pathlib import Path
 import json
-from gestures import u
+from native import pressed, shortcut_down
 
 DEFAULT=(17,18,71)
 FILE=Path(__file__).with_name('shortcut.json')
@@ -16,9 +16,7 @@ def read():
             return keys
     except (OSError,ValueError,TypeError): pass
     return DEFAULT
-def pressed(k):
-    return bool(u.GetAsyncKeyState(k)&32768)
 def display(keys):
     return ' + '.join(NAMES[k] for k in keys)
 def down(keys):
-    return pressed(keys[-1]) and all(pressed(k)==(k in keys) for k in MODS)
+    return shortcut_down(keys[-1], sum(1 << i for i,k in enumerate(MODS) if k in keys))

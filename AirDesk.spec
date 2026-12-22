@@ -1,14 +1,14 @@
 # -*- mode: python ; coding: utf-8 -*-
 from PyInstaller.utils.hooks import collect_data_files
 
-datas = [('air.ico', '.')]
+datas = [('air.ico', '.'), ('Freefall-LICENSE.txt', '.')]
 datas += collect_data_files('mediapipe')
 
 
 a = Analysis(
     ['airdesk.py'],
     pathex=[],
-    binaries=[],
+    binaries=[('target/release/airdesk_core.dll', '.'), ('agent/target/release/airdesk-agent.exe', '.')],
     datas=datas,
     hiddenimports=['pystray._win32'],
     hookspath=[],

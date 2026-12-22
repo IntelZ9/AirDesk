@@ -1,14 +1,13 @@
-from attention import Attention
-from selection import HandLock
+from native import Attention, Tracker, Engine
+from assistant_panel import Assistant
 import shortcut, json
 import tkinter as tk
 from tkinter import ttk
 import queue, threading, time
-from gestures import Mouse,Gestures,describe,target,perform,u
 from PIL import Image,ImageTk,ImageDraw
 import pystray
 
-mouse=Mouse()
+engine=Engine()
 root=tk.Tk()
 root.title('Air Desk')
 root.configure(bg='#112233')
@@ -17,13 +16,16 @@ events=queue.SimpleQueue()
 stop=threading.Event()
 worker=None
 live=False
-engine=Gestures()
-lastframe=hold=0
+preview=threading.Event()
+preview.set()
+root.bind('<Map>',lambda event: preview.set() if event.widget is root else None)
+root.bind('<Unmap>',lambda event: preview.clear() if event.widget is root else None)
+lastframe=0
 def camera(index):
     cap=face=reader=None
     finished=threading.Event()
     attention=Attention()
-    lock=HandLock()
+    lock=Tracker()
     try:
         import cv2, mediapipe as mp
         cap=cv2.VideoCapture(index,cv2.CAP_DSHOW)
@@ -65,23 +67,25 @@ def camera(index):
                     face.close()
                     face=None
                     attention=Attention()
-                if not allowed:
-                    lock=HandLock()
-                    selected=[]
-                    poses=[]
-                else:
+                selected=None
+                if allowed:
                     result=model.process(rgb)
                     hands=result.multi_hand_landmarks or []
                     sides=[item.classification[0].label for item in result.multi_handedness or []]
-                    poses=[describe(a,rgb.shape[1]/rgb.shape[0]) for a in hands]
-                    selected=lock.choose(poses,sides+[None]*len(hands),stamp,engine.pointer.drag,engine.pointer.armed)
-                    for i in selected:
-                        hand=hands[i]
-                        mp.solutions.drawing_utils.draw_landmarks(rgb,hand,mp.solutions.hands.HAND_CONNECTIONS)
+                    if lock is None: lock=Tracker()
+                    selected,mask=lock.select(hands,sides,rgb.shape[1]/rgb.shape[0],stamp,engine.flags)
+                else:
+                    lock=None
                 if events.empty():
-                    im=Image.fromarray(rgb)
-                    im.thumbnail((512,288))
-                    events.put(('frame',(im,[poses[i] for i in selected],stamp,allowed,gated)))
+                    im=None
+                    if preview.is_set():
+                        if allowed:
+                            for i,hand in enumerate(hands):
+                                if mask & (1 << i):
+                                    mp.solutions.drawing_utils.draw_landmarks(rgb,hand,mp.solutions.hands.HAND_CONNECTIONS)
+                        im=Image.fromarray(rgb)
+                        im.thumbnail((512,288))
+                    events.put(('frame',(im,selected,stamp,allowed,gated)))
 
     except Exception as exc: events.put(('error',str(exc)))
     finally:
@@ -133,6 +137,8 @@ logo=ImageTk.PhotoImage(Image.open(ASSET).resize((38,38)))
 tk.Label(top,image=logo,bg=BG).pack(side='left',padx=(0,10))
 text(top,'Air Desk',18,INK,True).pack(side='left')
 button(top,'Hide to tray',root.withdraw).pack(side='right')
+assistant=Assistant(root,folder,reset_gestures=engine.reset)
+button(top,'Assistant',assistant.show).pack(side='right',padx=8)
 title=text(top,'●  Camera off',10,MUTED,True)
 title.pack(side='right',padx=20)
 body=panel(root,BG)
@@ -208,11 +214,9 @@ for name,var,lo,hi in [('Pointer speed',gain,.45,2.4),('Scroll speed',speed,.4,2
 panel(right,BLUE,height=1).pack(fill='x',pady=13)
 text(right,'Pause / resume shortcut',10,MUTED).pack(anchor='w')
 def mode(on):
-    global live,engine,hold
-    mouse.release()
+    global live
+    engine.reset()
     live=on
-    engine=Gestures()
-    hold=0
     title.config(fg=MINT if on else '#ffcf80',text='●  '+('LIVE' if on else 'Paused'))
     toggle.config(text='Pause' if on else 'Resume')
     tray.title='Air Desk | '+('Live' if on else 'Paused')
@@ -274,12 +278,9 @@ remap.pack(side='right')
 root.bind('<KeyPress>',capture)
 refresh_mapping()
 def change_attention():
-    global engine,hold
     if facing.get(): gate.set()
     else: gate.clear()
-    mouse.release()
-    engine=Gestures()
-    hold=0
+    engine.reset()
     save()
 attention_button=tk.Checkbutton(right,text='Only track when facing the camera',variable=facing,
     command=change_attention,bg=CARD,fg=INK,activebackground=CARD,activeforeground=MINT,
@@ -299,8 +300,9 @@ for i,(name,desc) in enumerate([('Point','Move your hand'),('Click','Pinch and r
     text(col,desc,9,MUTED).pack(anchor='w')
 save()
 def quitapp():
+    assistant.close()
     save()
-    mouse.release()
+    engine.reset()
     stop.set()
     tray.stop()
     root.destroy()
@@ -312,8 +314,9 @@ tray=pystray.Icon('Air Desk',icon,'Air Desk',pystray.Menu(menu('Show','show',Tru
 tray.run_detached()
 wasdown=False
 def tick():
-    global lastframe,hold,worker,wasdown,engine
+    global lastframe,worker,wasdown
     now=time.monotonic()
+    assistant.tick()
     if mapping and root.focus_displayof() is not None:
         for button in (5,6):
             if shortcut.pressed(button):
@@ -347,31 +350,28 @@ def tick():
                 mode(not mapping)
                 toggle.config(state='normal')
             lastframe=stamp
-            if root.state()=='normal':
+            if im is not None and root.state()=='normal':
                 canvas.photo=ImageTk.PhotoImage(im)
                 canvas.itemconfig(picture,image=canvas.photo)
             if not live:
                 status.config(text='Paused')
                 continue
+            # Keep the camera and preview live, but never inject gesture input
+            # or interpret pose labels as cancellation during an approved plan.
+            if assistant.acting:
+                status.config(text='Assistant running  •  Gestures paused')
+                continue
             if not allowed or gated!=gate.is_set():
-                mouse.release()
-                engine=Gestures()
-                hold=0
+                engine.reset()
                 status.config(text='Tracking paused  •  Face the camera to resume')
                 continue
-            h=target()
-            msg,action=engine.step(hands,stamp,h,not live,speed.get(),gain.get(),distance.get())
-            if not hands or len(hands)>1: mouse.previous=None
-            if action:
-                if live:
-                    blocked=mouse.send(action,h,now)
-                    if blocked and action[0] in ('down','cursor','click'):
-                        engine.pointer.__init__()
-                    msg=blocked or msg
-                hold=now+(.45 if action[0] in ("click","move","up") else 0)
-            if action or now>=hold: status.config(text=msg)
+            msg=engine.step(hands,stamp,now,speed.get(),gain.get(),distance.get())
+            if msg: status.config(text=msg)
     root.after(8 if worker else 20,tick)
 def fail_safe(*args):
+    if assistant.window:
+        assistant.cancel_task()
+        assistant.info.set('Assistant interrupted by a UI error.')
     mode(False)
     status.config(text='Paused after an error. Restart Air Desk.')
 root.report_callback_exception=fail_safe
@@ -380,11 +380,18 @@ if testing:
     root.withdraw()
     def verify():
         try:
+            import agent_bridge
+            assert agent_bridge.freefall('test',threading.Event())=='ready'
+            assistant.show()
+            assistant.window.withdraw()
+            assistant.close()
             import cv2,mediapipe as mp,numpy as np
             with mp.solutions.hands.Hands(model_complexity=0,max_num_hands=2) as model:
                 model.process(np.zeros((360,640,3),np.uint8))
             with mp.solutions.face_mesh.FaceMesh(max_num_faces=1) as face:
                 assert not Attention().check(face.process(np.zeros((360,640,3),np.uint8)).multi_face_landmarks,640,360)
+            selected,mask=Tracker().select([],[],640/360,1.,0)
+            assert not mask and engine.step(selected,1.,1.,1.,1.,.16)=='Ready'
             if '--set-test' in sys.argv:
                 facing.set(True)
                 speed.set(1.38)
@@ -405,5 +412,5 @@ else:
 try:
     root.mainloop()
 finally:
-    mouse.release()
+    engine.reset()
 
