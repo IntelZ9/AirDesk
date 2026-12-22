@@ -29,13 +29,13 @@ Camera frames are processed locally using MediaPipe and OpenCV. AirDesk does not
 
 Camera selection, shortcut, motion sliders and the facing-camera preference are saved in `%LOCALAPPDATA%\Air Desk\settings.json`.
 
-## Local voice
+## Fish Audio voice and session errors
 
-**Assistant** and **Camera settings** switch views in the main window. Windows DPAPI protects the saved planner key. Clear the key and save to remove it.
+Open **Assistant**, save the Fish Audio API key, choose a voice ID or keep the example, and enable the wake phrase. Both API keys are encrypted with Windows DPAPI for your account. Clear a key and save to remove it. Select **Fish STT (metered)** for a single file transcription request after each wake phrase. **Fish TTS (free tier)** sends a short reply to s3-pro-free. No realtime call, automatic retries or paid TTS fallback. API billing and quotas apply. For local transcription leave Fish STT unchecked and install the optional Whisper pack with `.\.venv\Scripts\python.exe install_voice.py` using Python 3.12. Re-enable voice after migrating from an older build.
 
-For a new installation run `.\.venv\Scripts\python.exe install_voice.py` with 64-bit Python 3.12. Keep that Python installation and the voice pack in `%LOCALAPPDATA%\Air Desk\voice-v1`. The EXE uses the pack on this PC. Choose **Assistant**, select English, Italian or Auto, set your wake phrase, enable wake detection and save. **Spoken replies** controls Piper playback.
+When Mic on appears, say the wake phrase alone, wait for the purple Listening bubble, then give one task. Windows wake detection is local. Anyone nearby can trigger tasks. AirDesk sends the transcript and desktop context to your planner. Double Escape cancels. Dictate remains a local drafting tool.
 
-Windows desktop speech recognition listens locally while idle, including in the tray. Say the phrase alone and wait for the purple Listening bubble. Speak one command and pause. Whisper Small transcribes it locally. AirDesk immediately sends the transcript and desktop context to your configured planner and runs the task. Anyone nearby can trigger tasks. Double Escape cancels. No Fish Audio account is used. Local speech is independent of planner API charges. The Windows recognizer language applies to the wake phrase. Whisper language applies to the task. Dictate remains a separate Windows draft tool.
+**Assistant > Errors** lists timestamped errors from this app session. Clear log removes them immediately. Exiting AirDesk clears them too. Hiding to the tray keeps the session open.
 
 ## Live control
 

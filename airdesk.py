@@ -191,6 +191,7 @@ def save():
         tmp.replace(config)
         savedlabel.config(text='Settings saved',fg=MUTED)
     except OSError:
+        assistant.log_error('Camera','Could not save settings')
         savedlabel.config(text='Could not save settings',fg='#ff9d89')
 def changed(*args):
     global savejob
@@ -337,7 +338,9 @@ def tick():
         if key=='quit': return quitapp()
         if key=='show': root.deiconify(); root.lift()
         if key=='toggle': switch()
-        if key=='error': status.config(text=data)
+        if key=='error':
+            assistant.log_error('Camera',data)
+            status.config(text=data)
         if key=='end':
             mode(False)
             worker=None
@@ -375,6 +378,7 @@ def tick():
             if msg: status.config(text=msg)
     root.after(8 if worker else 20,tick)
 def fail_safe(*args):
+    assistant.log_error('Interface',getattr(args[0],'__name__','UI error') if args else 'UI error')
     if assistant.window:
         assistant.cancel_task()
         assistant.info.set('Assistant interrupted by a UI error.')
@@ -386,9 +390,8 @@ if testing:
     root.withdraw()
     def verify():
         try:
-            import agent_bridge, voice_call, offline_voice
-            if offline_voice.PYTHON.exists():
-                assert assistant.engine.call(threading.Event(),lambda *_:None,op='check')==True
+            import agent_bridge, voice_call, fish_speech
+            assert fish_speech.webrtcvad.Vad(2).is_speech(bytes(640),16000)==False
             assert voice_call.protect(voice_call.protect("sample","test"),"test",True)=="sample"
             assert agent_bridge.freefall('test',threading.Event())=='ready'
             assistant.show()

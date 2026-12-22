@@ -3,6 +3,8 @@ import json
 import queue
 import voice_call as voice
 import offline_voice
+import fish_speech
+import re
 from pointer_feedback import Feedback
 import threading
 import time
@@ -25,6 +27,7 @@ class Assistant:
         self.feedback = Feedback(root)
         self.listener = voice.Listener()
         self.engine = offline_voice.Engine()
+        self.errors = []
         self.mic = tk.StringVar(root,value='Voice off')
         self.armed = False
         self.camera_widgets = ()
@@ -40,6 +43,33 @@ class Assistant:
         self.acting = False
         self.last_escape = -10
         self.live_active = False
+
+    def log_error(self,stage,message):
+        line=str(message).split('\n')[0]
+        if stage=='Assistant':
+            status = re.search(r'HTTP [0-9]{3}',line)
+            if status:
+                line=line[:status.end()]+' - provider request failed'
+        for attr in ('key','fish'):
+            value=getattr(self,attr,None)
+            secret=value.get().strip() if value is not None else ''
+            if secret:
+                line=line.replace(secret,'[hidden]')
+        line=re.sub(r'(?i)https?://\S+|bearer\s+\S+|[A-Za-z0-9_-]{32,}','[hidden]',line)
+        self.errors.append(f"{time.strftime('%H:%M:%S')}   {stage}   |   {line[:320]}")
+        if self.window and hasattr(self,'log_text'):
+            self.refresh_log()
+
+    def refresh_log(self):
+        self.tabs['errors'].config(text=f'Errors ({len(self.errors)})')
+        self.log_text.config(state='normal')
+        self.log_text.delete('1.0','end')
+        self.log_text.insert('end','\n\n'.join(reversed(self.errors)) or 'No errors this session.')
+        self.log_text.config(state='disabled')
+
+    def clear_log(self):
+        self.errors.clear()
+        self.refresh_log()
 
     def camera(self):
         if self.live_active:
@@ -80,12 +110,12 @@ class Assistant:
         else:
             self.approve.pack_forget()
         self.action.configure(text='Run task' if mode=='task' else 'Plan')
-        self.subtitle.configure(text={'task':'Any monitor may be shared    /    Double Esc stops',
+        self.subtitle.configure(text={'errors':'Current session only   /   Newest first   /   Cleared on exit','task':'Any monitor may be shared    /    Double Esc stops',
                                       'settings':'Choose a vision model for desktop tasks',
                                       'plan':'Review the steps before pressing Go'}[mode])
         for name,tab in self.tabs.items():
             tab.config(bg='#b79aff' if name==mode else FIELD,fg=BG if name==mode else INK)
-        if mode!='settings':
+        if mode in ('task','plan'):
             self.prompt.focus_set()
 
     def persist(self):
@@ -95,9 +125,15 @@ class Assistant:
         model = self.model.get().strip()
         if self.enabled.get() and (not model or not 2<=len(phrase)<=60):
             raise ValueError('Enter your planning model and a wake phrase of 2 to 60 characters.')
+        fish=self.fish.get().strip()
+        vid=self.fish_id.get().strip() or fish_speech.DEFAULT_VOICE
+        if self.enabled.get() and (self.cloud.get() or self.replies.get()) and not fish:
+            raise ValueError('Enter your Fish Audio API key before enabling voice.')
+        if self.replies.get() and not re.fullmatch('[a-fA-F0-9]{32}',vid):
+            raise ValueError('Fish voice ID must be 32 hex characters. Leave blank for the default.')
         voice.save(self.config,base,model,self.decision.get().strip(),self.share.get(),
-                   self.key.get().strip(),phrase,self.enabled.get(),self.language.get(),self.replies.get())
-        if not self.enabled.get():
+                   self.key.get().strip(),phrase,self.enabled.get(),self.language.get(),self.replies.get(),fish,vid,self.cloud.get())
+        if not self.enabled.get() or self.cloud.get():
             self.engine.stop()
         self.armed = self.enabled.get()
         self.saved_phrase = phrase
@@ -108,6 +144,7 @@ class Assistant:
         try:
             self.persist()
         except (ValueError,OSError) as exc:
+            self.log_error("Settings",exc)
             self.info.set(str(exc)[:120])
             return
         self.info.set('Settings saved. Keys protected by Windows.')
@@ -124,13 +161,16 @@ class Assistant:
         if event=='error':
             self.armed = False
             self.mic.set('Mic unavailable')
+            self.log_error('Settings','Check microphone access and your Windows desktop speech language.')
             self.info.set('Check microphone access and your Windows desktop speech language.')
         elif event=='starting':
             try:
-                self.engine.start()
+                if not self.cloud.get():
+                    self.engine.start()
             except (ValueError,OSError):
                 self.listener.stop()
                 self.armed=False
+                self.log_error('Voice','Whisper voice pack unavailable.')
                 self.mic.set('Check voice pack')
                 return
             self.mic.set('Starting mic')
@@ -163,9 +203,13 @@ class Assistant:
         self.replies = tk.BooleanVar(value=settings.get('spoken_replies',True))
         self.saved_phrase = settings.get('phrase','Hey AirDesk')
         self.phrase = tk.StringVar(value=self.saved_phrase)
-        self.enabled = tk.BooleanVar(value=settings.get('voice',False))
+        self.fish=tk.StringVar()
+        self.fish_id=tk.StringVar(value=settings.get('fish_voice') or fish_speech.DEFAULT_VOICE)
+        self.cloud=tk.BooleanVar(value=settings.get('fish_stt',False))
+        self.enabled=tk.BooleanVar(value=settings.get('voice',False) and 'fish_stt' in settings)
         key_error = False
         try:
+            self.fish.set(voice.protect(settings.get('fish_dpapi'),'fish',True))
             self.key.set(voice.protect(settings.get('key_dpapi'),'planner/'+self.url.get(),True))
         except (ValueError,TypeError):
             key_error = True
@@ -196,7 +240,7 @@ class Assistant:
         header = row(0)
         label(header,'Assistant',14,'#c7afff').pack(side='left',padx=(0,22))
         self.tabs = {}
-        for mode,caption in [('task','New task'),('plan','Plan'),('settings','Settings')]:
+        for mode,caption in [('task','New task'),('plan','Plan'),('settings','Settings'),('errors','Errors')]:
             tab = button(header,caption,lambda m=mode:self.view(m))
             tab.pack(side='left',padx=3)
             self.tabs[mode] = tab
@@ -222,15 +266,21 @@ class Assistant:
         label(form,'Wake phrase').grid(row=5,column=0,sticky='w',padx=10,pady=4)
         tk.Entry(form,textvariable=self.phrase,bg=FIELD,fg=INK,insertbackground=INK,relief='flat',
                  font=('Segoe UI',10)).grid(row=5,column=1,sticky='ew',padx=10,pady=4,ipady=2)
+        fishrow=tk.Frame(form,bg=CARD)
+        fishrow.grid(row=6,columnspan=2,sticky='ew',padx=10,pady=5)
+        for caption,var in [('Fish API key',self.fish),('Voice ID',self.fish_id)]:
+            label(fishrow,caption).pack(side='left',padx=(0,8))
+            tk.Entry(fishrow,textvariable=var,show='*' if var is self.fish else '',
+                  bg=FIELD,fg=INK,insertbackground=INK,relief='flat',width=28,font=('Segoe UI',10)).pack(side='left',fill='x',expand=True,padx=(0,8))
         opts = tk.Frame(form,bg=CARD)
-        opts.grid(row=6,columnspan=2,sticky='w',padx=8)
-        for caption,var in [('Enable wake phrase',self.enabled),('Spoken replies',self.replies),('Share window titles',self.share)]:
+        opts.grid(row=7,columnspan=2,sticky='w',padx=8)
+        for caption,var in [('Wake phrase',self.enabled),('Fish STT (metered)',self.cloud),('Fish TTS (free tier)',self.replies),('Share window titles',self.share)]:
             tk.Checkbutton(opts,text=caption,variable=var,command=self.scope_changed,bg=CARD,fg=INK,
                            activebackground=CARD,activeforeground=INK,selectcolor=FIELD).pack(side='left')
-        label(form,'Whisper and Piper run locally. Your planner receives the transcript and screen context.',9).grid(
-            row=7,columnspan=2,sticky='w',padx=10)
-        button(form,'Load models',self.load_models).grid(row=8,column=0,pady=8)
-        button(form,'Save settings',self.save_settings,True).grid(row=8,column=1,sticky='e',padx=12)
+        label(form,'Fish STT off uses local Whisper. Fish TTS sends short replies to Fish Audio. No realtime call.',9).grid(
+            row=8,columnspan=2,sticky='w',padx=10)
+        button(form,'Load models',self.load_models).grid(row=9,column=0,pady=8)
+        button(form,'Save settings',self.save_settings,True).grid(row=9,column=1,sticky='e',padx=12)
         scope = row(2)
         button(scope, 'Clear pointer', self.clear).pack(side='right')
         for caption, var in [('Share visible window titles',self.share),
@@ -266,8 +316,17 @@ class Assistant:
         self.approve.config(state='disabled')
         tk.Label(bottom, textvariable=self.info, fg=MINT, bg=BG, wraplength=420,
                  font=('Segoe UI', 10), justify='left').pack(side='left')
-        self.pages = [form,scope,self.prompt,controls,out]
-        self.views = dict(settings=[form],task=[self.prompt,controls,out],plan=[scope,self.prompt,controls,out])
+        logs = row(2,CARD)
+        button(logs,'Clear log',self.clear_log).pack(side='bottom',anchor='e',pady=6,padx=8)
+        bar=tk.Scrollbar(logs)
+        bar.pack(side='right',fill='y')
+        self.log_text=tk.Text(logs,height=15,width=65,wrap='word',font=('Segoe UI',10),
+            bg=CARD,fg=INK,relief='flat',padx=14,pady=12,yscrollcommand=bar.set)
+        bar.config(command=self.log_text.yview)
+        self.log_text.pack(fill='both',expand=True)
+        self.refresh_log()
+        self.pages = [form,scope,self.prompt,controls,out,logs]
+        self.views = dict(errors=[logs],settings=[form],task=[self.prompt,controls,out],plan=[scope,self.prompt,controls,out])
         self.write('What would you like to do?\n\nDescribe the result you want. AirDesk will work on your desktop and check each step. Run task shares one screen or detail at a time. The model can view any monitor.')
         self.view('settings')
         def edited(*args):
@@ -275,9 +334,10 @@ class Assistant:
                 self.armed = False
                 self.listener.stop()
                 self.mic.set('Save voice settings')
-        for var in (self.language,self.url,self.key,self.model,self.decision,self.enabled,self.phrase):
+        for var in (self.cloud,self.fish,self.fish_id,self.replies,self.language,self.url,self.key,self.model,self.decision,self.enabled,self.phrase):
             var.trace_add('write',edited)
         if key_error:
+            self.log_error('Settings','Windows could not unlock the saved keys. Enter and save them again.')
             self.info.set('Windows could not unlock the saved keys. Enter and save them again.')
         self.held.clear()
         self.last_escape = -10
@@ -332,6 +392,7 @@ class Assistant:
             self.clear()
             self.feedback.close()
             self.key.set('')
+            self.fish.set('')
             self.window.destroy()
             self.window = None
 
@@ -404,6 +465,9 @@ class Assistant:
         while not self.queue.empty():
             token, done, result, error = self.queue.get()
             if token is self.token and not token.is_set():
+                if done=='log':
+                    self.log_error('Speech output',result)
+                    continue
                 if done is None:
                     if self.live_active:
                         self.feedback.update(result)
@@ -415,9 +479,13 @@ class Assistant:
                 self.token = None
                 self.acting = False
                 if error:
+                    self.log_error('Fish STT' if error.startswith('Fish STT') else 'Assistant',error)
                     self.info.set('Could not complete request')
                     self.write(error)
                 else:
+                    msg=result[0] if isinstance(result,tuple) and result else result
+                    if isinstance(msg,str) and msg.startswith(('Decision model','Action blocked')):
+                        self.log_error('Decision','Request stopped by the decision model.')
                     done(result)
 
     def pick(self):
@@ -425,6 +493,7 @@ class Assistant:
         try:
             hwnd, self.point = bridge.pointed()
         except ValueError as exc:
+            self.log_error('Desktop',exc)
             self.info.set(str(exc))
             return
 
@@ -446,7 +515,7 @@ class Assistant:
         self.start('Listening once…', bridge.dictate, heard)
 
     def send(self,spoken=False):
-        if self.token or (not spoken and self.page=='settings'):
+        if self.token or (not spoken and self.page in ('settings','errors')):
             return
         if self.pending:
             self.stop()
@@ -458,6 +527,7 @@ class Assistant:
         if (not prompt and not spoken) or not model:
             if not model:
                 self.view('settings')
+            self.log_error('Settings','Missing model ID or task.')
             self.info.set('Enter a model ID and a request.')
             return
         try:
@@ -465,10 +535,12 @@ class Assistant:
             if not spoken:
                 self.persist()
         except (ValueError, OSError) as exc:
+            self.log_error("Settings",exc)
             self.info.set(str(exc)[:120])
             return
         if spoken or self.page=='task':
             language,replies = self.language.get(),self.replies.get()
+            fish,vid,cloud=self.fish.get().strip(),self.fish_id.get().strip() or fish_speech.DEFAULT_VOICE,self.cloud.get()
             self.listener.stop()
             self.target = None
             self.target_label.set('Ctrl+Shift+F8 points at a specific app (optional)')
@@ -478,26 +550,21 @@ class Assistant:
                     self.queue.put((cancel,None,message,None))
                 request = prompt
                 if spoken:
-                    request,lang = self.engine.call(cancel,progress,op='listen',language=language)
+                    if cloud:
+                        request,lang=fish_speech.listen(fish,language,cancel,progress)
+                    else:
+                        request,lang=self.engine.call(cancel,progress,op='listen',language=language)
                 if cancel.is_set():
                     raise InterruptedError
                 if spoken:
                     progress('Heard: '+request)
-                try:
-                    answer = live_control.run(base,model,decision,key,request,share,cancel,progress)
-                except ValueError:
-                    if spoken and replies and not cancel.is_set():
-                        try:
-                            self.engine.call(cancel,progress,op='speak',language=lang,
-                                text='Controlla AirDesk.' if lang=='Italian' else 'Task stopped. Check AirDesk.')
-                        except ValueError:
-                            pass
-                    raise
-                if spoken and replies and not cancel.is_set():
-                    progress(answer)
+                answer = live_control.run(base,model,decision,key,request,share,cancel,progress)
+                if spoken and replies and not cancel.is_set() and not answer.startswith('Decision model'):
+                    progress('Speaking the result')
                     try:
-                        self.engine.call(cancel,progress,op='speak',language=lang,text=offline_voice.summary(answer,lang))
+                        fish_speech.speak(fish,vid,offline_voice.summary(answer,lang),cancel)
                     except ValueError as exc:
+                        self.queue.put((cancel,'log',str(exc),None))
                         return answer+'\nVoice playback failed. '+str(exc)
                 return answer
             def finished(summary):
@@ -509,13 +576,14 @@ class Assistant:
             try:
                 self.feedback.begin()
                 if spoken:
-                    self.feedback.update('Starting local Whisper')
+                    self.feedback.update('Starting microphone' if cloud else 'Starting local Whisper')
                 self.start('Live control  |  Double Esc stops',operate,finished,acting=True)
                 self.live_active = True
             except Exception as exc:
                 self.feedback.close()
                 self.live_active = True
                 self.restore_live()
+                self.log_error("Desktop",exc)
                 self.write(str(exc))
             return
 

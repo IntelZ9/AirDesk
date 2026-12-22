@@ -34,18 +34,13 @@ def protect(value, service, decrypt=False):
         c.windll.kernel32.LocalFree(c.c_void_p(dst.data))
 
 
-def save(file,base,model,decision,share,key,phrase,enabled,language,replies):
+def save(file,base,model,decision,share,key,phrase,enabled,language,replies,fish='',voice_id='',cloud=False):
     data = dict(base=base,model=model,decision_model=decision,share=share,
                 key_dpapi=protect(key,'planner/'+base),
                 phrase=phrase,voice=enabled,voice_language=language,spoken_replies=replies)
-    # Preserve the older build's encrypted field without unlocking it.
-    if file.exists():
-        try:
-            old = json.loads(file.read_text('utf8'))
-            if isinstance(old,dict) and old.get('fish_dpapi'):
-                data['fish_dpapi'] = old['fish_dpapi']
-        except (ValueError,OSError):
-            pass
+    data.update(fish_stt=cloud,fish_voice=voice_id)
+    if fish:
+        data['fish_dpapi']=protect(fish,'fish')
     file.parent.mkdir(parents=True,exist_ok=True)
     tmp = file.with_suffix('.tmp')
     tmp.write_text(json.dumps(data),'utf8')
