@@ -7,6 +7,7 @@ import json
 import time
 from PIL import ImageGrab, ImageChops, ImageStat
 import agent_bridge as bridge
+import targeting
 import assistant_api as api
 import desktop_plan as desktop
 
@@ -38,7 +39,16 @@ with window index if provided. open_url takes url. For overlays use drag.
 Prefer direct window actions, open_url and shortcuts over hunting for buttons.
 If a target is small or uncertain, inspect it first with {"verb":"zoom","x":400,"y":250}.
 Zoom only changes your next image. Coordinates always use the current image.
-Use {"verb":"overview"} to see all monitors again. After input you get the overview.
+One native-resolution monitor is shown. Use {"verb":"monitor","index":1} to inspect
+another monitor before giving up. Use {"verb":"overview"} to leave a detail view.
+All positions are pixels relative to the CURRENT image only, never global coordinates.
+For clicks include label with the exact visible control name, e.g.
+{"verb":"click","x":34,"y":56,"label":"Save"}. Omit label for an unlabeled target.
+For Start or launching apps use {"verb":"start_menu"} (Ctrl+Esc), then check the
+search UI, type the app name and verify the selected result before pressing Enter.
+Prefer Ctrl+L for address bar, Ctrl+T for new tab, Ctrl+N for a new window.
+After a failed click inspect the fresh close-up. Use a corrected target only
+when clearly visible. Never repeat the same click or toggle Start if already open.
 Verify each result using the new screenshot, never assume a dispatched action worked.
 If feedback shows no change, do not click nearby. Inspect, use a shortcut or stop.
 If you cannot see the requested target, do not guess. Explain the obstacle and stop. Never invent locations."""
@@ -256,6 +266,8 @@ def check_miss(point,misses):
 
 def loop(base,model,decision,key_value,prompt,share,cancel,progress):
     history = []
+    monitor = 0
+    layout = None
     crop = previous = last_point = None
     misses = []
     feedback = "First observation"
@@ -274,29 +286,50 @@ def loop(base,model,decision,key_value,prompt,share,cancel,progress):
         rect,fg = geometry(),u.GetForegroundWindow()
         original = grab()
         desktop_rect = rect
+        current = targeting.monitors(rect)
+        if layout is not None and current != layout:
+            raise ValueError('Monitor layout changed during the task.')
+        layout = current
+        screen = layout[monitor]
+        screen_box = targeting.view_box(screen,desktop_rect)
         if previous is not None:
-            responded = visual_change(previous,original,last_point)
+            local = (last_point[0]-screen_box[0],last_point[1]-screen_box[1]) if last_point else None
+            before = previous.crop(screen_box)
+            responded = visual_change(before,original.crop(screen_box),local)
+            if not responded and history[-1]['verb'] in clicks:
+                pause(cancel,.35)
+                fresh = grab()
+                if fresh.size != original.size or fg != u.GetForegroundWindow():
+                    raise ValueError('Desktop changed during verification. Check the current window.')
+                original = fresh
+                responded = visual_change(before,original.crop(screen_box),local)
             feedback = 'Visible change. Verify the goal.' if responded else 'No clear change. Check before continuing.'
             if history[-1]['verb'] in clicks:
                 if responded:
                     misses.clear()
                 else:
                     misses.append(last_point)
+                    physical = (last_point[0]+rect[0],last_point[1]+rect[1])
+                    if screen[2]>540 or screen[3]>360:
+                        crop = targeting.view_box(targeting.detail(physical,screen),rect)
+                        feedback += ' Inspecting the missed area. Recalculate from this image or use a shortcut.'
+                        progress('Rechecking the missed target')
             previous = None
         if crop:
             left,top,right,bottom = crop
             rect = (rect[0]+left,rect[1]+top,right-left,bottom-top)
             image = original.crop(crop)
         else:
-            image = original.copy()
-        image.thumbnail((1920,1200))
+            rect = screen
+            image = original.crop(screen_box)
         data = io.BytesIO()
         image.save(data,'JPEG',quality=90)
         snap['image'] = base64.b64encode(data.getvalue()).decode()
         payload = desktop.messages(prompt,snap)
         payload[0]['content'] = SYSTEM
         part = payload[1]['content'][0]
-        part['text'] = json.dumps(dict(json.loads(part['text']), image_size=image.size,
+        part['text'] = json.dumps(dict(json.loads(part['text']), image_size=image.size,monitor=monitor,
+                                        monitors=[dict(index=n,size=r[2:],primary=n==0) for n,r in enumerate(layout)],
                                         dispatched=history, remaining=16-i, zoomed=bool(crop), feedback=feedback))
         pause(cancel)
         reply = api.complete(base,model,key_value,payload,cancel)
@@ -312,15 +345,46 @@ def loop(base,model,decision,key_value,prompt,share,cancel,progress):
         if i >= 16:
             raise ValueError('Reached the 16-action limit. Check the last result.')
         raw = result['action']
+        if isinstance(raw,dict) and raw.get('verb')=='monitor':
+            n = raw.get('index')
+            if type(n) is not int or not 0 <= n < len(layout):
+                raise ValueError('Unknown monitor.')
+            monitor,crop = n,None
+            history.append(dict(verb='monitor',index=n))
+            feedback = 'Switched monitor. Use the new local coordinates.'
+            continue
         if isinstance(raw,dict) and raw.get('verb') in ('zoom','overview'):
             if raw['verb']=='zoom':
                 x,y = coords(raw,image.size,rect)
-                crop = zoom_box((x-desktop_rect[0],y-desktop_rect[1]),original.size)
+                crop = targeting.view_box(targeting.detail((x,y),screen),desktop_rect)
                 progress('Inspecting the target up close')
             else:
                 crop = None
             history.append(dict(verb=raw['verb']))
             continue
+        if raw == {'verb':'start_menu'}:
+            raw = dict(verb='hotkey',keys=['ctrl','esc'])
+        label = ''
+        if isinstance(raw,dict) and raw.get('verb') in ('click','double_click','right_click'):
+            raw = raw.copy()
+            label = raw.pop('label','')
+            if not isinstance(label,str) or len(label)>100:
+                raise ValueError('Invalid control label.')
+            point = coords(raw,image.size,rect)
+            if not label and raw['verb']=='click' and 'start menu' in result['answer'].casefold():
+                label = 'Start'
+            center = targeting.resolve(label,point,cancel)
+            if center and rect[0]<=center[0]<rect[0]+rect[2] and rect[1]<=center[1]<rect[1]+rect[3]:
+                if raw['verb']=='click' and center==targeting.start_center(point) and label.casefold().strip() in ('start','start menu','windows start','avvio'):
+                    raw = dict(verb='hotkey',keys=['ctrl','esc'])
+                else:
+                    raw.update(x=center[0]-rect[0],y=center[1]-rect[1])
+            elif not crop and (screen[2]>540 or screen[3]>360):
+                progress('Refining the target before clicking')
+                crop = targeting.view_box(targeting.detail(point,screen),desktop_rect)
+                history.append(dict(verb='inspect',purpose=result['answer'][:140],monitor=monitor))
+                feedback = 'No input yet. Locate the exact target in this close-up. Use overview if absent.'
+                continue
         a = validate(raw,snap,image.size,rect)
         v = a['verb']
         if len(history)>=2 and all(all(h.get(k)==val for k,val in a.items()) for h in history[-2:]) and v not in ('scroll','wait'):
@@ -339,7 +403,7 @@ def loop(base,model,decision,key_value,prompt,share,cancel,progress):
                 return (f'Decision model ({decision}) blocked step {i+1} ({v}). '
                         f'{reason}\nProposed step: {review["purpose"]}')
         pause(cancel)
-        if desktop_rect != geometry() or fg != u.GetForegroundWindow():
+        if desktop_rect != geometry() or targeting.monitors(desktop_rect)!=layout or fg != u.GetForegroundWindow():
             raise ValueError('Focus or display changed. Send again when ready.')
         if v in POINT:
             pts = [coords(a,image.size,rect)]
@@ -347,9 +411,9 @@ def loop(base,model,decision,key_value,prompt,share,cancel,progress):
                 pts.append(coords(a,image.size,rect,'to_'))
             if changed(original,grab(),pts,desktop_rect):
                 raise ValueError('Target changed while planning. Stopped before clicking.')
-        pause(cancel,.12)
+        pause(cancel)
         dispatch(a,snap,image.size,rect,cancel,fg)
         previous = original
         crop = None
-        history.append(dict(a,purpose=result['answer'][:140],image_size=image.size))
+        history.append(dict(a,monitor=monitor,view_origin=(rect[0]-screen[0],rect[1]-screen[1]),purpose=result['answer'][:140],image_size=image.size))
         pause(cancel,.4)

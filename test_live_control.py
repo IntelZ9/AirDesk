@@ -138,3 +138,53 @@ class LiveTests(unittest.TestCase):
                 live.loop('','model','','','click',False,self.cancel,Mock())
             send.assert_called_once()
             self.assertIn('No clear change',model.call_args.args[3][1]['content'][0]['text'])
+
+    def scenario(self, actions, monitors, size, origin=(0,0)):
+        frame=Image.new('RGB',size)
+        replies=[json.dumps(dict(answer='next',action=a)) for a in actions+[None]]
+        with patch.object(live,'geometry',return_value=(*origin,*size)), patch.object(
+                live,'grab',return_value=frame),patch.object(live.targeting,'monitors',return_value=monitors),patch.object(
+                live.api,'complete',side_effect=replies) as model,patch.object(
+                live,'dispatch') as send,patch.object(live,'u'),patch.object(live,'pause'):
+            live.loop('','model','','','do task',False,self.cancel,Mock())
+            states=[json.loads(call.args[3][1]['content'][0]['text']) for call in model.call_args_list]
+            return states,send
+
+    def test_portrait_detail(self):
+        actions=[dict(verb='monitor',index=1),dict(verb='click',x=500,y=1300),dict(verb='click',x=270,y=180)]
+        states,send=self.scenario(actions,[(0,0,2560,1440),(-1080,79,1080,1920)],(3640,1999),(-1080,0))
+        self.assertEqual(states[0]['image_size'],[2560,1440])
+        self.assertEqual(states[1]['image_size'],[1080,1920])
+        self.assertEqual(states[2]['image_size'],[540,360])
+        send.assert_called_once()
+        a,_,size,rect,*_=send.call_args.args
+        self.assertEqual(live.coords(a,size,rect),(-580,1379))
+        self.assertTrue(states[-1]['zoomed'])
+        self.assertIn('missed area',states[-1]['feedback'])
+
+    def test_start_shortcut(self):
+        with patch.object(live.targeting,'start_center',return_value=(1032,1410)):
+            _,send=self.scenario([dict(verb='click',label='Start',x=1030,y=1360)],[(0,0,2560,1440)],(2560,1440))
+            self.assertEqual(send.call_args.args[0],dict(verb='hotkey',keys=['ctrl','esc']))
+
+    def test_named_target(self):
+        with patch.object(live.targeting,'resolve',return_value=(320,245)):
+            _,send=self.scenario([dict(verb='click',label='Save',x=321,y=218)],[(0,0,800,600)],(800,600))
+            self.assertEqual(send.call_args.args[0],dict(verb='click',x=320,y=245))
+
+    def test_slow_provider_falls_back(self):
+        target=live.targeting
+        gate=threading.Event()
+        try:
+            with patch.object(target,'native_control',return_value=None),patch.object(
+                    target,'locate',side_effect=lambda *args: gate.wait(5)),patch.object(
+                    target,'_lock',threading.Lock()):
+                import time
+                start=time.monotonic()
+                self.assertIsNone(target.resolve('Save',(50,60),self.cancel))
+                self.assertLess(time.monotonic()-start,2)
+                gate.set()
+                self.assertTrue(target._lock.acquire(timeout=1))
+                target._lock.release()
+        finally:
+            gate.set()

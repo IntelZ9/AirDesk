@@ -33,9 +33,9 @@ Camera selection, shortcut, motion sliders and the facing-camera preference are 
 
 Open **Assistant** to set your vision model and endpoint. Save settings, or open **New task** directly from the main window. Describe your goal and press **Run task** or Ctrl+Enter. This starts input immediately. Double-tap **Esc** to stop. The panel hides during the task and returns when it ends.
 
-The purple arrow and status bubble indicate an active task. The arrow returns to normal when the task ends. AirDesk can inspect a smaller screen area and stops repeated clicks when targets do not visibly respond.
+The purple arrow and status bubble indicate an active task. The arrow returns to normal when the task ends. AirDesk checks named targets using Windows accessibility, uses Ctrl+Esc for Start, and inspects a close-up before unverified clicks. If input appears to have missed, it rechecks the area and blocks repeated clicks at the same spot.
 
-Live control sends all monitors to the configured endpoint on each turn, even when the single screenshot option is off. Close private windows and hide the camera preview first. Use a trusted model and supervise the task. Screen content can mislead models. Keep sensitive and irreversible tasks manual.
+Live control sends one native-resolution monitor or close-up per turn, starting with the main display. The planner can switch monitors as needed. All displays may therefore be shared with the configured endpoint, even when the single screenshot option is off. Close private windows and hide the camera preview first. Use a trusted model and supervise the task. Screen content can mislead models. Keep sensitive and irreversible tasks manual.
 
 The model can move, click, double-click, right-click, drag, scroll, type single-line text and use common shortcuts. It can also use window operations when title sharing is on. Each action gets a fresh observation, up to 16 actions per request. An optional decision model reviews each proposed action separately. Each call can incur charges. A changed target, focus change, protected window or overlay missing from captures can prevent interaction.
 

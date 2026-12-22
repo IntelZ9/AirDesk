@@ -55,7 +55,7 @@ class Assistant:
         else:
             self.approve.pack_forget()
         self.action.configure(text='Run task' if mode=='task' else 'Plan')
-        self.subtitle.configure(text={'task':'All screens shared during tasks    /    Double Esc stops',
+        self.subtitle.configure(text={'task':'Any monitor may be shared    /    Double Esc stops',
                                       'settings':'Choose a vision model for desktop tasks',
                                       'plan':'Review the steps before pressing Go'}[mode])
         for name,tab in self.tabs.items():
@@ -187,7 +187,7 @@ class Assistant:
                  font=('Segoe UI', 10), justify='left').pack(side='left')
         self.pages = [form,scope,self.prompt,controls,out]
         self.views = dict(settings=[form],task=[self.prompt,controls,out],plan=[scope,self.prompt,controls,out])
-        self.write('What would you like to do?\n\nDescribe the result you want. AirDesk will work on your desktop and check each step. Run task shares all monitors with the selected model.')
+        self.write('What would you like to do?\n\nDescribe the result you want. AirDesk will work on your desktop and check each step. Run task shares one screen or detail at a time. The model can view any monitor.')
         self.view('settings')
         self.held.clear()
         self.last_escape = -10
