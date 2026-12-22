@@ -56,8 +56,8 @@ class LiveTests(unittest.TestCase):
                 live.api,'complete',side_effect=replies) as model, patch.object(
                 live,'dispatch') as send, patch.object(live,'u'):
             if stale:
-                with self.assertRaisesRegex(ValueError,'Target changed'):
-                    live.loop('','model','','','move',False,self.cancel,Mock())
+                live.loop('','model','','','move',False,self.cancel,Mock())
+                self.assertIn('Target moved',model.call_args.args[3][1]['content'][0]['text'])
                 send.assert_not_called()
             else:
                 self.assertEqual(live.loop('','model','','','move',False,self.cancel,Mock()),'Moved')
@@ -134,10 +134,11 @@ class LiveTests(unittest.TestCase):
                 live,'grab',return_value=frame), patch.object(
                 live.api,'complete',side_effect=replies) as model, patch.object(
                 live,'dispatch') as send, patch.object(live,'u'):
-            with self.assertRaisesRegex(ValueError,'again'):
-                live.loop('','model','','','click',False,self.cancel,Mock())
+            replies.append(json.dumps(dict(answer='Use another method',action=None)))
+            model.side_effect=replies
+            live.loop('','model','','','click',False,self.cancel,Mock())
             send.assert_called_once()
-            self.assertIn('No clear change',model.call_args.args[3][1]['content'][0]['text'])
+            self.assertIn('different target',model.call_args.args[3][1]['content'][0]['text'])
 
     def scenario(self, actions, monitors, size, origin=(0,0)):
         frame=Image.new('RGB',size)
@@ -188,3 +189,76 @@ class LiveTests(unittest.TestCase):
                 target._lock.release()
         finally:
             gate.set()
+
+    def test_browser_opens_during_verification(self):
+        old=Image.new('RGB',(400,100))
+        new=old.copy()
+        new.paste('white',(200,0,400,100))
+        windows=Mock()
+        windows.GetForegroundWindow.return_value=1
+        calls=[]
+        def capture():
+            calls.append(1)
+            if len(calls)==4:
+                windows.GetForegroundWindow.return_value=2
+            return new if len(calls)>=4 else old
+        replies=[json.dumps(dict(answer='Open browser',action=dict(verb='click',x=35,y=22))),
+                 json.dumps(dict(answer='Browser ready',action=dict(verb='hotkey',keys=['ctrl','l']))),
+                 json.dumps(dict(answer='Done',action=None))]
+        with patch.object(live,'u',windows),patch.object(live,'pause'),patch.object(
+                live,'geometry',return_value=(0,0,400,100)),patch.object(live.targeting,
+                'monitors',return_value=[(0,0,200,100),(200,0,200,100)]),patch.object(
+                live,'foreground_screen',return_value=1),patch.object(live,'grab',side_effect=capture),patch.object(
+                live.api,'complete',side_effect=replies) as model,patch.object(live,'dispatch') as send:
+            self.assertEqual(live.loop('','model','','','open browser',False,self.cancel,Mock()),'Done')
+            self.assertEqual([x.args[0]['verb'] for x in send.call_args_list],['click','hotkey'])
+            self.assertEqual(send.call_args.args[-1],2)
+            state=json.loads(model.call_args_list[1].args[3][1]['content'][0]['text'])
+            self.assertEqual(state['monitor'],1)
+            self.assertEqual(len(state['dispatched']),1)
+            self.assertFalse(state['zoomed'])
+
+    def test_drop_stale_typing(self):
+        windows=Mock()
+        windows.GetForegroundWindow.return_value=1
+        def plan(*args):
+            if windows.GetForegroundWindow.return_value==1:
+                windows.GetForegroundWindow.return_value=2
+                return json.dumps(dict(answer='Type',action=dict(verb='type',text='wrong')))
+            return json.dumps(dict(answer='New window',action=None))
+        with patch.object(live,'u',windows),patch.object(live,'pause'),patch.object(
+                live,'geometry',return_value=self.rect),patch.object(live,'grab',return_value=Image.new('RGB',(200,100))),patch.object(
+                live.api,'complete',side_effect=plan),patch.object(live,'dispatch') as send:
+            self.assertEqual(live.loop('','model','','','type',False,self.cancel,Mock()),'New window')
+            send.assert_not_called()
+
+    def test_follow_negative_origin_monitor(self):
+        def read_rect(hwnd,out):
+            r=out._obj
+            r.left,r.top,r.right,r.bottom=-1040,100,60,1300
+            return 1
+        with patch.object(live.u,'GetWindowRect',side_effect=read_rect):
+            self.assertEqual(live.foreground_screen(12,[(0,0,2560,1440),(-1080,79,1080,1920)],0),1)
+
+    def test_unstable_focus_bounded(self):
+        with patch.object(live,'u') as windows,patch.object(live,'pause'),patch.object(
+                live,'geometry',return_value=self.rect),patch.object(live,'grab',return_value=Image.new('RGB',(200,100))),patch.object(
+                live.api,'complete') as model,patch.object(live,'dispatch') as send:
+            windows.GetForegroundWindow.side_effect=iter(range(1,20))
+            with self.assertRaisesRegex(ValueError,'five retries'):
+                live.loop('','model','','','launch',False,self.cancel,Mock())
+            model.assert_not_called()
+            send.assert_not_called()
+
+    def test_cancel_during_refresh(self):
+        def progress(message):
+            if 'Refreshing' in message:
+                self.cancel.set()
+        with patch.object(live,'u') as windows,patch.object(
+                live,'geometry',return_value=self.rect),patch.object(live,'grab',return_value=Image.new('RGB',(200,100))),patch.object(
+                live.api,'complete') as model,patch.object(live,'dispatch') as send:
+            windows.GetForegroundWindow.side_effect=[1,2]
+            with self.assertRaises(InterruptedError):
+                live.loop('','model','','','launch',False,self.cancel,progress)
+            model.assert_not_called()
+            send.assert_not_called()
