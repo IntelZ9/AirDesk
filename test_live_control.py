@@ -70,3 +70,38 @@ class LiveTests(unittest.TestCase):
 
     def test_stale(self):
         self.simulate(True)
+
+    @patch.object(live,'u')
+    def test_review_labels_without_screenshot(self,u):
+        u.WindowFromPoint.return_value = u.GetAncestor.return_value = 5
+        win = dict(hwnd=5,app='Canvas',title='Drawing')
+        state = live.live_review({},self.drag,'Move the shape',dict(windows=[win],image='private'),self.size,self.rect,5)
+        self.assertEqual(state['target']['app'],'Canvas')
+        self.assertEqual(state['destination'],state['target'])
+        self.assertNotIn('private',json.dumps(state))
+        self.assertNotIn('hwnd',json.dumps(state))
+
+    @patch.object(live.api,'request_json')
+    def test_typed_step(self,request):
+        request.return_value = dict(answers=dict(route=dict(type='choice',choice='allow')))
+        result = live.api.judge('https://api.nano-gpt.com/v1','decider','',self.cancel,
+                                dict(mode='live',steps=[self.drag]),True)
+        self.assertEqual(result[0],'allow')
+        body = json.loads(request.call_args.args[3])
+        self.assertEqual(body['questions']['route']['instructions'],live.api.LIVE_REVIEW)
+
+    @patch.object(live,'dispatch')
+    @patch.object(live.api,'complete')
+    def test_blocked_live_step(self,model,send):
+        model.side_effect = [json.dumps(dict(decision='continue',reason='ok')),
+                             json.dumps(dict(answer='Move shape',action=self.drag)),
+                             json.dumps(dict(decision='block',reason='unclear target'))]
+        with patch.object(live,'geometry',return_value=self.rect), patch.object(
+                live,'grab',return_value=Image.new('RGB',(200,100))),patch.object(live,'u'):
+            msg=live.loop('https://example.org/v1','planner','judge','','move',False,self.cancel,Mock())
+        self.assertIn('step 1 (drag)',msg)
+        self.assertIn('unclear target',msg)
+        payload=model.call_args.args[3]
+        self.assertIn(live.api.LIVE_REVIEW,payload[0]['content'])
+        self.assertEqual(json.loads(payload[1]['content'])['purpose'],'Move shape')
+        send.assert_not_called()
